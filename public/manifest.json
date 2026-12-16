@@ -1,0 +1,12 @@
+{
+  "name": "NoteLoPettuko",
+  "short_name": "NoteLoPettuko",
+  "description": "Move notes, links, files, and media between your devices instantly.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAFAF9",
+  "theme_color": "#3654FF",
+  "icons": [
+    { "src": "/favicon.png", "sizes": "any", "type": "image/png" }
+  ]
+}

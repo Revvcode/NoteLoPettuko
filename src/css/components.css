@@ -1,0 +1,1210 @@
+/* ─── Buttons ─────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all var(--transition-fast);
+  text-decoration: none;
+  line-height: 1.4;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #FFFFFF;
+  border-color: var(--accent);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-secondary {
+  background: var(--bg-white);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-surface);
+  border-color: var(--text-muted);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 6px 8px;
+}
+
+.btn-ghost:hover {
+  color: var(--text-primary);
+  background: rgba(0, 0, 0, 0.04);
+}
+
+.btn-danger-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 6px 8px;
+}
+
+.btn-danger-ghost:hover {
+  color: var(--status-red);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+/* ─── Input Fields ────────────────────────────────────────────────────────── */
+.input-textarea {
+  width: 100%;
+  min-height: 72px;
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.input-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.input-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.input-text {
+  width: 100%;
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+  letter-spacing: 0.12em;
+  text-align: center;
+  text-transform: uppercase;
+  outline: none;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.input-text:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.input-text::placeholder {
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+/* ─── Canvas Blocks (Freeform Positioned) ────────────────────────────────── */
+.canvas-block {
+  position: absolute;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  background: var(--block-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  animation: fadeIn 0.2s var(--ease-out) forwards;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  z-index: 10;
+  box-sizing: border-box;
+}
+
+.canvas-block:hover {
+  border-color: var(--block-hover-border);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.canvas-block.dragging {
+  opacity: 0.9;
+  z-index: 100 !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+  transition: none !important;
+}
+
+.block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  padding-bottom: 4px;
+  min-height: 28px;
+}
+
+.block-header:active {
+  cursor: grabbing;
+}
+
+.block-drag-handle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drag-icon {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  opacity: 0.4;
+  letter-spacing: -0.04em;
+}
+
+.block-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+
+.block-time {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+/* Top-right corner cluster (time + copy icon) */
+.block-top-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.block-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.block-copy:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--accent);
+}
+
+.block-copy:active {
+  color: var(--accent);
+}
+
+.block-content {
+  font-size: 0.92rem;
+  line-height: 1.65;
+  word-break: break-word;
+  white-space: pre-wrap;
+  color: var(--text-primary);
+  cursor: text;
+}
+
+.block-link {
+  color: var(--accent);
+  text-decoration: none;
+  word-break: break-all;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.block-link:hover {
+  text-decoration: underline;
+  opacity: 0.85;
+}
+
+/* ─── Text Block Inline Editing ─────────────────────────────── */
+.canvas-block.editing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.block-edit-textarea {
+  width: 100%;
+  min-height: 72px;
+  background: var(--bg-white);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  line-height: 1.6;
+  resize: vertical;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-light);
+}
+
+.block-edit-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background var(--transition-fast), transform var(--transition-fast);
+}
+
+.block-edit-done:hover {
+  background: var(--accent-hover);
+  transform: scale(1.05);
+}
+
+/* ─── Link Preview (Open Graph card / YouTube embed) ────────────── */
+.link-preview {
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.link-preview-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-white);
+  overflow: hidden;
+  padding: 8px;
+  box-shadow: var(--shadow-block);
+}
+
+.link-preview-card.has-image .link-preview-thumb {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.link-preview-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 auto;
+}
+
+.link-preview-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.link-preview-desc {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+/* YouTube embed */
+.link-preview-card.is-youtube {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.link-preview-yt {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: none;
+  border-radius: var(--radius-md);
+  background: #000;
+  box-shadow: var(--shadow-block);
+}
+
+.link-preview-yt-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+
+.link-preview-yt-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.link-preview-yt-author {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.block-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+/* ─── Resize Handle (text blocks) ─────────────────────────────── */
+.block-resize {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: linear-gradient(135deg, transparent 50%, var(--text-muted) 50%) no-repeat 3px 3px / 10px 10px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  border-radius: 0 0 var(--radius-sm) 0;
+}
+
+.canvas-block:hover .block-resize,
+.canvas-block:focus-within .block-resize {
+  opacity: 1;
+}
+
+/* A block holding explicit resized dimensions clips its content to the fixed
+   box; long text scrolls inside instead of spilling past the card edges. */
+.canvas-block.resized {
+  overflow: hidden;
+}
+
+.canvas-block.resized > .block-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ─── Text Input Block (editable, on-canvas) ─────────────────────────────── */
+.text-input-block .input-textarea {
+  min-height: 56px;
+  font-size: 0.9rem;
+}
+
+.text-input-block .block-actions {
+  justify-content: space-between;
+}
+
+.text-input-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* ─── Voice Recorder Block ────────────────────────────────────────────────── */
+.voice-recorder-block {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.rec-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--bg-white);
+  border: 2px solid var(--status-red);
+  color: var(--status-red);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.rec-btn:hover {
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.rec-btn.recording {
+  background: var(--status-red);
+  color: #FFFFFF;
+  animation: pulseSync 1s infinite;
+}
+
+.timer-display {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 50px;
+}
+
+.rec-status-text {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  flex: 1;
+}
+
+/* ─── File Block ──────────────────────────────────────────────────────────── */
+.file-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.file-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-light);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.file-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.file-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* ─── Progress Bar ────────────────────────────────────────────────────────── */
+.progress-bar-bg {
+  width: 100%;
+  height: 4px;
+  background: var(--border);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--radius-full);
+  width: 0%;
+  transition: width 0.1s linear;
+}
+
+.progress-text {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+/* ─── Audio Player ────────────────────────────────────────────────────────── */
+.audio-player-wrap {
+  width: 100%;
+}
+
+.audio-player-wrap audio {
+  width: 100%;
+  height: 36px;
+  border-radius: var(--radius-sm);
+}
+
+/* ─── Inline File Previews ────────────────────────────────────────────────── */
+.file-preview {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.file-preview-image {
+  max-height: 240px;
+  width: auto;
+  max-width: 100%;
+  margin: 0 auto;
+  object-fit: contain;
+  cursor: pointer;
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.file-preview-image:hover {
+  opacity: 0.92;
+}
+
+.file-preview-video {
+  max-height: 260px;
+  background: #000;
+  width: 100%;
+  cursor: pointer;
+}
+
+.file-preview-audio {
+  height: 42px;
+  width: 100%;
+}
+
+.file-preview-pdf {
+  width: auto;
+  max-width: 100%;
+  max-height: 260px;
+  margin: 0 auto;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+/* .file-preview-pdf starts blank (before pdf.js renders); give it a reserved
+   footprint so the block isn't a flash of zero height. */
+.file-preview-pdf:not(.ready) {
+  display: block;
+  width: 100%;
+  height: 140px;
+  background: var(--bg-surface);
+}
+
+/* ─── Fullscreen Media Viewer Overlay ─────────────────────────────────────── */
+.media-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn 0.2s var(--ease-out);
+}
+
+.media-viewer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 10, 11, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.media-viewer-container {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 95vw;
+  max-height: 95vh;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.media-viewer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  max-width: min(90vw, 1000px);
+  margin-bottom: 12px;
+  padding: 8px 16px;
+  background: rgba(26, 27, 37, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-full);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #FFFFFF;
+}
+
+.media-viewer-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.media-viewer-title {
+  font-size: 0.88rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 320px;
+}
+
+.media-viewer-size {
+  font-size: 0.75rem;
+  color: #A1A1AA;
+  flex-shrink: 0;
+}
+
+.media-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.media-viewer-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-full);
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #FFFFFF;
+  cursor: pointer;
+  transition: background var(--transition-fast), transform var(--transition-fast);
+}
+
+.media-viewer-close-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  transform: scale(1.05);
+}
+
+.media-viewer-close-btn:active {
+  transform: scale(0.95);
+}
+
+.media-viewer-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 90vw;
+  max-height: calc(90vh - 70px);
+  overflow: hidden;
+}
+
+.media-viewer-content img {
+  max-width: 90vw;
+  max-height: calc(90vh - 70px);
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  animation: scaleIn 0.25s var(--ease-out);
+}
+
+.media-viewer-content video {
+  max-width: 90vw;
+  max-height: calc(90vh - 70px);
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  background: #000;
+  animation: scaleIn 0.25s var(--ease-out);
+}
+
+.media-viewer-pdf {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 92vw;
+  max-height: calc(90vh - 70px);
+}
+
+.media-viewer-pdf-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: var(--radius-full);
+  padding: 4px 6px;
+  flex-shrink: 0;
+}
+
+.media-viewer-pdf-controls button {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: #fff;
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.media-viewer-pdf-controls button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.media-viewer-pdf-controls button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.media-viewer-pdf-page {
+  color: #fff;
+  font-size: 0.8rem;
+  min-width: 56px;
+  text-align: center;
+}
+
+.media-viewer-pdf-canvas {
+  max-width: 88vw;
+  max-height: calc(78vh - 70px);
+  width: auto;
+  height: auto;
+  background: #fff;
+  border-radius: var(--radius-md);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+
+.media-viewer-pdf-error {
+  color: #fff;
+  padding: 24px;
+  text-align: center;
+}
+
+/* ─── Toast Notifications ─────────────────────────────────────────────────── */
+.toast-container {
+  position: fixed;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 1000;
+  pointer-events: none;
+  width: min(90%, 400px);
+}
+
+.toast {
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  box-shadow: var(--shadow-overlay);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: fadeIn 0.2s var(--ease-out) forwards;
+  pointer-events: auto;
+  width: 100%;
+}
+
+.toast-success { border-left: 3px solid var(--status-green); }
+.toast-error { border-left: 3px solid var(--status-red); }
+.toast-info { border-left: 3px solid var(--accent); }
+
+/* ─── CTA Pill Button (cobalt) ──────────────────────────────── */
+.btn-pill-cobalt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 22px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #FFFFFF;
+  font-family: var(--font-sans);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border: none;
+  cursor: pointer;
+  box-shadow: var(--shadow-fab);
+  transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  text-decoration: none;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.btn-pill-cobalt:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 8px 28px rgba(54, 84, 255, 0.35);
+  transform: translateY(-1px);
+}
+
+.btn-pill-cobalt:active {
+  transform: translateY(0);
+}
+
+.btn-pill-lg {
+  padding: 14px 30px;
+  font-size: 1rem;
+}
+
+.btn-pill-sm {
+  padding: 8px 16px;
+  font-size: 0.82rem;
+}
+
+/* ─── Link Button (muted underline) ─────────────────────────── */
+.btn-link {
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color var(--transition-fast);
+}
+
+.btn-link:hover {
+  color: var(--accent);
+}
+
+/* ─── Landing Eyebrow (mono pill) ───────────────────────────── */
+.landing-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  margin-bottom: 18px;
+  background: var(--accent-light);
+  border: 1px solid rgba(54, 84, 255, 0.18);
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+}
+
+/* ─── Landing Hero Typography ───────────────────────────────── */
+.landing-hero-content h1 {
+  font-weight: 600;
+  font-size: 48px;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  margin: 0 0 16px;
+}
+
+.landing-hero-sub {
+  font-weight: 500;
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  margin: 0 0 28px;
+  max-width: 420px;
+}
+
+/* ─── Landing Feature Step Badge ────────────────────────────── */
+.landing-feature-step {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  background: var(--accent-light);
+  border: 1px solid rgba(54, 84, 255, 0.18);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+}
+
+.landing-feature-body h3 {
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  margin: 0 0 6px;
+}
+
+.landing-feature-body p {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+/* ─── Landing Hero Sync Dot (2.5s pulse) ────────────────────── */
+.landing-sync-ring {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: syncPing 2.5s ease-out infinite;
+}
+
+.landing-sync-core {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: syncDotPulse 2.5s ease-in-out infinite;
+}
+
+/* ─── Pairing Status Badge ──────────────────────────────────── */
+.pairing-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-block);
+}
+
+.pairing-status .status-dot {
+  width: 8px;
+  height: 8px;
+}
+
+.pairing-status-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--text-primary);
+}
+
+/* ─── QR Card ───────────────────────────────────────────────── */
+.qr-card {
+  padding: 16px;
+  background: var(--bg-white);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-block);
+}
+
+.qr-card canvas {
+  display: block;
+  width: 190px !important;
+  height: 190px !important;
+}
+
+/* ─── Room Code (cobalt mono) ───────────────────────────────── */
+.room-code-display {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  letter-spacing: 0.16em;
+  color: var(--accent);
+  user-select: all;
+}
+
+/* ─── Responsive — landing hero & QR canvas ─────────────────── */
+@media (max-width: 480px) {
+  .landing-hero-content h1 {
+    font-size: 32px;
+  }
+
+  .landing-hero-sub {
+    font-size: 16px;
+  }
+
+  .qr-card canvas {
+    width: 164px !important;
+    height: 164px !important;
+  }
+}
+
+/* ─── Live remote drag ───────────────────────────────────────────────────── */
+/* A block the peer is currently dragging: lift it above its neighbours and
+   tint the border so the motion reads as "the other device is moving this". */
+.canvas-block.remote-dragging {
+  z-index: 90;
+  border-color: var(--accent);
+  box-shadow: var(--shadow-block-drag);
+}
+
+/* ─── Sketch Block ───────────────────────────────────────────────────────── */
+.canvas-block.drawing-block {
+  width: 440px;
+  max-width: calc(100vw - 24px);
+  gap: 10px;
+}
+
+.drawing-block .block-header {
+  cursor: default;
+}
+
+/* Only the inner <canvas> captures touch. The card, its header and the gutters
+   stay scrollable so a sketch block never traps the page on mobile. */
+.canvas-surface .drawing-block,
+.canvas-surface .drawing-block .block-header {
+  touch-action: pan-y pinch-zoom;
+}
+
+@media (max-width: 480px) {
+  .canvas-surface:has(.drawing-block) {
+    padding-bottom: calc(260px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.sketch-history,
+.sketch-actions,
+.sketch-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sketch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sketch-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--swatch);
+  /* Inner gap ring + hairline outline keep dark inks visible on dark blocks. */
+  box-shadow: inset 0 0 0 2px var(--block-bg), 0 0 0 1px var(--border);
+  cursor: pointer;
+  padding: 0;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.sketch-swatch:hover {
+  transform: scale(1.1);
+}
+
+.sketch-swatch.active {
+  border-color: var(--swatch);
+}
+
+.sketch-size,
+.sketch-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.sketch-size span {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sketch-size:hover,
+.sketch-icon-btn:hover:not(:disabled) {
+  background: var(--accent-light);
+  color: var(--text-primary);
+}
+
+.sketch-size.active,
+.sketch-icon-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+.sketch-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.sketch-swatch:focus-visible,
+.sketch-size:focus-visible,
+.sketch-icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sketch-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #FFFDF8;
+  cursor: crosshair;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.drawing-block .block-actions {
+  justify-content: space-between;
+  align-items: center;
+}
+
+@media (max-width: 480px) {
+  .sketch-hint {
+    display: none;
+  }
+  .drawing-block .block-actions {
+    justify-content: flex-end;
+  }
+  .sketch-swatch {
+    width: 28px;
+    height: 28px;
+  }
+  .sketch-size,
+  .sketch-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+}

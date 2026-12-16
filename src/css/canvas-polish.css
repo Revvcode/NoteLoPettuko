@@ -1,0 +1,191 @@
+/* Canvas interaction + responsive polish.
+   Keeps the blank-canvas character while improving hierarchy, touch use,
+   focus visibility, and the sense of an open workspace. */
+.canvas-surface {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(rgba(113, 113, 122, 0.08) 0.7px, transparent 0.7px);
+  background-size: 26px 26px;
+  background-position: 13px 13px;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  height: calc(100dvh - 64px);
+  min-height: calc(100dvh - 64px) !important;
+}
+
+.canvas-surface::after {
+  content: '';
+  position: fixed;
+  inset: 64px 0 0;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--bg-surface) 0%, transparent 96px);
+  z-index: 0;
+}
+
+.canvas-empty-state {
+  z-index: 1;
+  width: min(390px, calc(100% - 32px));
+  padding: 28px 24px;
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+  background: var(--bg-glass, rgba(255, 255, 255, 0.46));
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  gap: 12px;
+}
+
+.empty-icon {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 1.25rem;
+  font-weight: 500;
+  margin-bottom: 2px;
+  line-height: 0;
+}
+
+.empty-icon svg {
+  display: block;
+  flex: none;
+}
+
+.empty-title {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.empty-subtitle {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-width: 300px;
+}
+
+/* Keep interactive blocks above the canvas decoration and make touch dragging
+   less likely to trigger browser scrolling/selection. */
+.canvas-surface > *:not(#canvas-empty-state) {
+  z-index: 2;
+}
+
+.canvas-surface [draggable],
+.canvas-surface .canvas-block,
+.canvas-surface .block {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.canvas-surface .canvas-block {
+  will-change: auto;
+}
+
+.canvas-surface .canvas-block:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light), 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.canvas-surface .canvas-block.dragging {
+  cursor: grabbing;
+  transform: translateZ(0) scale(1.015);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+  opacity: 0.92;
+}
+
+.canvas-surface .block-header {
+  touch-action: none;
+  cursor: grab;
+}
+
+.canvas-surface .block-resize {
+  touch-action: none;
+}
+
+.fab-btn,
+.fab-option-btn,
+.room-code-pill,
+.media-viewer-close-btn,
+.btn {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.room-code-pill:focus-visible,
+.fab-btn:focus-visible,
+.fab-option-btn:focus-visible,
+.media-viewer-close-btn:focus-visible,
+.btn:focus-visible,
+.btn-link:focus-visible {
+  outline: 3px solid rgba(54, 84, 255, 0.24);
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .canvas-surface {
+    height: calc(100dvh - 58px);
+    min-height: calc(100dvh - 58px) !important;
+    background-size: 22px 22px;
+    background-position: 11px 11px;
+    padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .canvas-surface::after {
+    inset: 58px 0 0;
+  }
+
+  .top-bar {
+    min-height: 58px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .top-bar-left {
+    gap: 8px;
+  }
+
+  .top-bar-glyph {
+    width: 20px;
+    height: 20px;
+  }
+
+  .connection-text {
+    display: none;
+  }
+
+  .room-code-pill {
+    max-width: 112px;
+    overflow: hidden;
+  }
+
+  .canvas-empty-state {
+    padding: 24px 20px;
+    border-radius: 15px;
+  }
+
+  .empty-subtitle {
+    font-size: 0.8rem;
+  }
+
+  .fab-container {
+    right: 16px;
+  }
+
+  .canvas-surface .canvas-block {
+    max-width: calc(100vw - 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-empty-state,
+  .fab-btn,
+  .fab-options,
+  .fab-option,
+  .canvas-block {
+    animation: none !important;
+    transition: none !important;
+  }
+}
