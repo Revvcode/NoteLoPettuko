@@ -9,6 +9,7 @@ import { UIManager } from './ui.js';
 import { VoiceRecorder } from './voiceRecorder.js';
 import { QRGenerator } from './qrScanner.js';
 import { buildHello, planSync, peerIsNewer } from './sessionSync.js';
+import { geometryFields, sanitizeGeometry } from './geometry.js';
 
 // Text larger than this goes across as a .txt file instead of a text packet:
 // a single data-channel message must stay under Safari's 64 KiB limit.
@@ -75,6 +76,8 @@ class NoteLoPettukoApp {
     } else {
       // Landing page shown by default — defer room creation until the CTA is clicked.
       this.setupLandingActions();
+      // The "Start a session" CTA on the static pages links to /#start.
+      if (window.location.hash === '#start') this.startSession();
     }
   }
 
@@ -188,12 +191,18 @@ class NoteLoPettukoApp {
 
     this.webrtc.on('onPositionLive', (packet) => {
       if (!validId(packet?.id)) return;
-      this.ui.applyLivePosition(packet.id, packet.xPct, packet.yPct);
+      // v3 world x/y, else v2 % through the fixed 1280×800 frame.
+      const geo = sanitizeGeometry(packet);
+      if (geo) this.ui.applyLivePosition(packet.id, geo);
     });
 
     this.webrtc.on('onPositionUpdate', (packet) => {
       if (!validId(packet?.id)) return;
-      this.ui.updateBlockPosition(packet.id, packet.xPct, packet.yPct, packet.wPct, packet.hPct);
+      const geo = sanitizeGeometry(packet);
+      if (geo) {
+        this.ui.updateBlockPosition(packet.id, geo);
+        this.ui.notifyPeerMoved(packet.id); // off-screen edge chip (never for position_live)
+      }
     });
 
     this.webrtc.on('onContentUpdate', (packet) => {
@@ -231,20 +240,16 @@ class NoteLoPettukoApp {
   setupPositionSync() {
     // Intermediate drag positions stream to the peer so it sees the block
     // move, not jump. The final position_update still follows on release.
-    this.ui.onLivePositionChange((blockId, xPct, yPct) => {
-      this.webrtc.sendJSON({ type: 'position_live', id: blockId, xPct, yPct });
+    // Protocol v3: world x/y (+ w/h for resized blocks) dual-written with
+    // the legacy % fields a v2 peer reads (geometryFields).
+    this.ui.onLivePositionChange((blockId, geo) => {
+      this.webrtc.sendJSON({ type: 'position_live', id: blockId, ...geometryFields({ x: geo.x, y: geo.y }) });
     });
 
-    this.ui.onPositionChange((blockId, xPct, yPct, wPct, hPct) => {
+    this.ui.onPositionChange((blockId, geo) => {
       this.userActed();
-      this.webrtc.sendJSON({
-        type: 'position_update',
-        id: blockId,
-        xPct,
-        yPct,
-        // Resized dimensions travel only when the block carries them.
-        ...(wPct !== undefined ? { wPct, hPct } : {})
-      });
+      // Resized dimensions travel only when the block carries them.
+      this.webrtc.sendJSON({ type: 'position_update', id: blockId, ...geometryFields(geo) });
     });
   }
 
@@ -270,10 +275,13 @@ class NoteLoPettukoApp {
     });
 
     this.webrtc.on('onChannelOpen', () => {
+      // The peer's re-sent items answer this hello: treat them as a restore.
+      this.ui.beginRestore();
       this.webrtc.sendJSON(buildHello(this.items.keys(), this.deletedIds, PROTOCOL_VERSION));
     });
 
     this.webrtc.on('onSyncHello', (hello) => {
+      this.ui.beginRestore();
       if (!this.newerPeerToastShown && peerIsNewer(hello, PROTOCOL_VERSION)) {
         this.newerPeerToastShown = true;
         this.ui.showToast(NEWER_PEER_TOAST, 'info');
@@ -317,17 +325,12 @@ class NoteLoPettukoApp {
     if (item && item.kind === 'text' && typeof content === 'string') item.content = content;
   }
 
-  // Current on-canvas geometry, so a re-sent block lands where it is now.
+  // Current world geometry, so a re-sent block lands where it is now. Both
+  // sides store identical integers (no local-only nudges since v1.1), so this
+  // is the same spot the peer last saw.
   currentGeometry(id) {
     const stored = this.ui.blocks.get(id) || {};
-    // Prefer the block's home coordinates: stored.xPct/yPct may be a local
-    // collision nudge for this screen, which must not overwrite the peer's spot.
-    return {
-      xPct: stored.homeXPct ?? stored.xPct,
-      yPct: stored.homeYPct ?? stored.yPct,
-      wPct: stored.wPct,
-      hPct: stored.hPct
-    };
+    return { x: stored.x, y: stored.y, w: stored.w, h: stored.h };
   }
 
   resendItem(item) {
@@ -335,8 +338,7 @@ class NoteLoPettukoApp {
     if (item.kind === 'text') {
       this.webrtc.sendJSON({
         type: item.type, id: item.id, content: item.content, timestamp: item.timestamp,
-        xPct: geo.xPct, yPct: geo.yPct,
-        ...(geo.wPct !== undefined ? { wPct: geo.wPct, hPct: geo.hPct } : {})
+        ...geometryFields(geo)
       });
       return;
     }
@@ -345,7 +347,7 @@ class NoteLoPettukoApp {
       .then(() => {
         // Skip if it was deleted while queued.
         if (!this.items.has(item.id)) return;
-        return this.webrtc.sendFile(item.id, item.name, fileType, item.blob, item.mimeType || '', geo.xPct, geo.yPct);
+        return this.webrtc.sendFile(item.id, item.name, fileType, item.blob, item.mimeType || '', geo);
       })
       .catch((err) => console.error('[Sync] Re-send failed:', err));
   }
@@ -369,8 +371,8 @@ class NoteLoPettukoApp {
     // Text: spawn editable block on canvas
     fabText.addEventListener('click', () => {
       this.ui.closeFab();
-      this.ui.spawnTextInputBlock((content, xPct, yPct) => {
-        this.sendText(content, { xPct, yPct });
+      this.ui.spawnTextInputBlock((content, geo) => {
+        this.sendText(content, geo);
       });
     });
 
@@ -391,7 +393,7 @@ class NoteLoPettukoApp {
     fabVoice.addEventListener('click', () => {
       this.ui.closeFab();
       const recorder = new VoiceRecorder();
-      this.ui.spawnVoiceRecorderBlock(recorder, async (audioData, xPct, yPct) => {
+      this.ui.spawnVoiceRecorderBlock(recorder, async (audioData, geo) => {
         this.userActed();
         const audioId = 'vn_' + Math.random().toString(36).substring(2, 9);
 
@@ -401,12 +403,12 @@ class NoteLoPettukoApp {
           blob: audioData.blob,
           blobUrl: audioData.blobUrl,
           mimeType: audioData.mimeType,
-          xPct,
-          yPct,
+          x: geo.x,
+          y: geo.y,
           timestamp: Date.now()
         };
 
-        this.ui.addVoiceNoteCard(item);
+        this.ui.addVoiceNoteCard(item, { local: true });
         const voiceName = `voice_${audioId}.${audioExtension(audioData.mimeType)}`;
         this.registerItem({
           id: audioId, kind: 'audio', name: voiceName,
@@ -419,8 +421,7 @@ class NoteLoPettukoApp {
           'audio',
           audioData.blob,
           audioData.mimeType,
-          xPct,
-          yPct
+          geo
         );
 
         if (!sent) {
@@ -436,10 +437,10 @@ class NoteLoPettukoApp {
     const fabDraw = document.getElementById('fab-draw');
     fabDraw.addEventListener('click', () => {
       this.ui.closeFab();
-      this.ui.spawnDrawingBlock((pngBlob, xPct, yPct) => {
+      this.ui.spawnDrawingBlock((pngBlob, geo) => {
         const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
         const file = new File([pngBlob], `sketch_${stamp}.png`, { type: 'image/png' });
-        this.handleFileUpload(file, { xPct, yPct });
+        this.handleFileUpload(file, geo);
       });
     });
 
@@ -451,7 +452,7 @@ class NoteLoPettukoApp {
     });
     canvas.addEventListener('drop', (e) => {
       e.preventDefault();
-      const pos = this.canvasPointToPos(e.clientX, e.clientY);
+      const pos = this.ui.dropPointToWorld(e.clientX, e.clientY);
       if (e.dataTransfer.files.length > 0) {
         this.handleFileUploads(Array.from(e.dataTransfer.files), pos);
         return;
@@ -507,22 +508,6 @@ class NoteLoPettukoApp {
     return new File([file], `pasted_${stamp}.${ext}`, { type: file.type });
   }
 
-  // Convert a viewport point to canvas percentage coordinates (drop target).
-  canvasPointToPos(clientX, clientY) {
-    const canvasEl = this.ui.canvasEl;
-    if (!canvasEl || !Number.isFinite(clientX)) return null;
-    const rect = canvasEl.getBoundingClientRect();
-    const width = canvasEl.clientWidth || 1;
-    const height = canvasEl.clientHeight || 1;
-    const blockWidth = Math.min(320, width * 0.85);
-    const left = Math.min(Math.max(0, clientX - rect.left - blockWidth / 2), Math.max(0, width - blockWidth));
-    const top = Math.max(0, clientY - rect.top + canvasEl.scrollTop - 20);
-    return {
-      xPct: parseFloat(((left / width) * 100).toFixed(1)),
-      yPct: parseFloat(((top / height) * 100).toFixed(1))
-    };
-  }
-
   /**
    * Create a note/link block and send it. Returns 'link', 'note' or
    * 'text file' (oversized text travels as a .txt file).
@@ -541,12 +526,11 @@ class NoteLoPettukoApp {
       id: 'txt_' + Math.random().toString(36).substring(2, 9),
       type: isLink ? 'link' : 'text',
       content,
-      xPct: pos.xPct,
-      yPct: pos.yPct,
+      ...geometryFields(pos),
       timestamp: Date.now()
     };
 
-    this.ui.addTextCard(packet);
+    this.ui.addTextCard(packet, { local: true });
     this.registerItem({ id: packet.id, kind: 'text', type: packet.type, content, timestamp: packet.timestamp });
 
     if (!this.webrtc.sendJSON(packet)) {
@@ -642,18 +626,18 @@ class NoteLoPettukoApp {
         size: file.size,
         mimeType: file.type,
         blob: file,
-        xPct: pos.xPct,
-        yPct: pos.yPct,
+        x: pos.x,
+        y: pos.y,
         timestamp: Date.now()
       };
 
-      this.ui.addFileCompleteCard(item);
+      this.ui.addFileCompleteCard(item, { local: true });
       this.registerItem({
         id: fileId, kind: 'file', name: file.name, mimeType: file.type, blob: file, timestamp: item.timestamp
       });
 
       const sent = await this.webrtc.sendFile(
-        fileId, file.name, 'file', file, file.type, pos.xPct, pos.yPct
+        fileId, file.name, 'file', file, file.type, pos
       );
 
       if (!sent) {
@@ -747,67 +731,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.theme-toggle').forEach(function(btn) {
     btn.addEventListener('click', toggleTheme);
   });
-
-  // ── Simple page switcher (no pushState/popstate) ─────────────────
-  // Sub-pages (about, how-it-works, privacy, help) are sections within
-  // index.html.  Vercel's SPA rewrites serve index.html for all routes,
-  // and the initial path check below shows the correct section.
-  // The canvas session uses pushState for Back support.
-  const PAGE_IDS = {
-    '/about': 'page-about',
-    '/how-it-works': 'page-how-it-works',
-    '/privacy': 'page-privacy',
-    '/help': 'page-help',
-  };
-
-  var currentPage = null;
-
-  function showPage(pageId) {
-    // Hide all page-frames
-    document.querySelectorAll('.page-frame').forEach(function(el) {
-      el.classList.add('hidden');
-    });
-    // Show the target page-frame if specified
-    if (pageId) {
-      var el = document.getElementById(pageId);
-      if (el) el.classList.remove('hidden');
-    }
-    // Ensure landing page is visible when no sub-page is active
-    var landing = document.getElementById('landing-page');
-    if (landing) landing.classList.remove('hidden');
-    currentPage = pageId;
-  }
-
-  function showLandingWithPage(pageId) {
-    // Hide the app container if it's visible (returning to informational page)
-    var appContainer = document.getElementById('app-container');
-    if (appContainer) appContainer.classList.add('hidden');
-    showPage(pageId);
-  }
-
-  // Handle nav link clicks — simple page switching, no history manipulation
-  document.addEventListener('click', function(e) {
-    var link = e.target.closest('[data-nav]');
-    if (link) {
-      e.preventDefault();
-      var path = '/' + link.getAttribute('data-nav');
-      if (path === '/home') path = '/';
-      var pageId = PAGE_IDS[path];
-      if (pageId) {
-        showLandingWithPage(pageId);
-      } else {
-        // Home — show landing with no sub-page
-        showLandingWithPage(null);
-      }
-    }
-  });
-
-  // Show the correct section on initial load based on URL path
-  var initialPath = window.location.pathname;
-  var initialPageId = PAGE_IDS[initialPath];
-  if (initialPageId) {
-    showLandingWithPage(initialPageId);
-  }
 
   // Centralized GitHub URL for the public repository.
   const GITHUB_URL = 'https://github.com/Revvcode/NoteLoPettuko';

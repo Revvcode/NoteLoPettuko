@@ -12,7 +12,7 @@ const ACTIVITY_MIN_INTERVAL_MS = 5 * 60 * 1000;
 // Wire protocol version, sent in the WS query and in sync_hello. Changes to
 // the protocol are additive only (see docs/ARCHITECTURE.md); bump this when a
 // new message/field is added so an older peer can prompt its user to refresh.
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 const ROOM_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 symbols, no 0/O/1/I
 
 function randomDeviceId() {

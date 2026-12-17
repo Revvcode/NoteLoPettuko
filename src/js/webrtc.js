@@ -2,6 +2,7 @@
  * NoteLoPettuko — WebRTC Peer-to-Peer Manager
  * Manages RTCPeerConnection, RTCDataChannel, binary chunking, relay-minted TURN with ICE restart, and live message/position exchange.
  */
+import { geometryFields, sanitizeGeometry } from './geometry.js';
 
 const STUN_SERVERS = [{ urls: 'stun:stun.cloudflare.com:3478' }];
 // TURN credentials are minted by the signaling relay when a room pairs and
@@ -324,8 +325,10 @@ export class WebRTCManager {
   /**
    * Send a file to the peer. `data` may be a Blob/File (read from disk in
    * windows, so large files never sit fully in memory) or an ArrayBuffer.
+   * `geo` is the block's world { x, y } (protocol v3); file_start carries it
+   * plus the derived legacy % fields for v2 peers.
    */
-  async sendFile(fileId, name, type, data, mimeType = '', xPct = 50, yPct = 20) {
+  async sendFile(fileId, name, type, data, mimeType = '', geo = null) {
     const channel = this.dataChannel;
     if (!channel || channel.readyState !== 'open') return false;
 
@@ -346,7 +349,7 @@ export class WebRTCManager {
 
     this.sendJSON({
       type: 'file_start', id: fileId, name, fileType: type, size: totalBytes,
-      totalChunks, mimeType, xPct, yPct
+      totalChunks, mimeType, ...geometryFields(geo)
     });
 
     let chunkIndex = 0;
@@ -445,8 +448,9 @@ export class WebRTCManager {
               size: packet.size,
               totalChunks: packet.totalChunks,
               mimeType: typeof packet.mimeType === 'string' ? packet.mimeType.slice(0, 200) : '',
-              xPct: Number.isFinite(packet.xPct) ? packet.xPct : 50,
-              yPct: Number.isFinite(packet.yPct) ? packet.yPct : 20,
+              // Sanitized world position (v3 x/y, else v2 % via the fixed
+              // frame); null when the sender gave none — the UI spawns it.
+              geo: sanitizeGeometry(packet),
               chunks: [],
               receivedBytes: 0,
               receivedChunks: 0,
@@ -475,8 +479,7 @@ export class WebRTCManager {
               mimeType: incoming.mimeType,
               blob,
               blobUrl: URL.createObjectURL(blob),
-              xPct: incoming.xPct,
-              yPct: incoming.yPct,
+              ...(incoming.geo ? { x: incoming.geo.x, y: incoming.geo.y } : {}),
               timestamp: Date.now()
             };
             this.incomingFiles.delete(packet.id);

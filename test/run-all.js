@@ -9,6 +9,9 @@
  *   - link-preview   (offline, fully mocked — no server required)
  *   - webrtc-transfer (offline, drives the protocol bounds directly)
  *   - session-sync    (offline, reconnect sync planning)
+ *   - geometry        (offline, world-space collision / legacy % / sanitizer)
+ *   - camera          (offline, pan/zoom camera math)
+ *   - gestures        (offline, pointer gesture arbiter reducer)
  *   - signaling       (integration — requires `npm run party:dev:test`, i.e.
  *                      `wrangler dev --var HEARTBEAT_TIMEOUT_MS:3000`)
  */
@@ -23,6 +26,9 @@ const SUITES = [
   { name: 'link-preview', file: 'test/link-preview.test.js' },
   { name: 'webrtc-transfer', file: 'test/webrtc-transfer.test.js' },
   { name: 'session-sync', file: 'test/session-sync.test.js' },
+  { name: 'geometry', file: 'test/geometry.test.js' },
+  { name: 'camera', file: 'test/camera.test.js' },
+  { name: 'gestures', file: 'test/gestures.test.js' },
   { name: 'signaling', file: 'test/signaling.test.js' }
 ];
 

@@ -84,6 +84,30 @@ test('accepts a complete well-formed transfer', () => {
   assert.strictEqual(m.incomingFiles.size, 0);
 });
 
+const completeSmall = (startExtra) => {
+  const m = makeManager();
+  text(m, { ...validStart(CHUNK), xPct: undefined, yPct: undefined, ...startExtra });
+  chunk(m, 0, CHUNK);
+  text(m, { type: 'file_complete', id: 'f1' });
+  return m.completions[0];
+};
+
+test('a v3 file_start places the file at its world x/y (preferred over %)', () => {
+  const item = completeSmall({ x: -300.4, y: 1200, xPct: 99, yPct: 99 });
+  assert.deepStrictEqual({ x: item.x, y: item.y }, { x: -300, y: 1200 });
+});
+
+test('a v2 file_start (% only) converts through the fixed 1280x800 frame', () => {
+  const item = completeSmall({ xPct: 50, yPct: 20 });
+  assert.deepStrictEqual({ x: item.x, y: item.y }, { x: 640, y: 160 });
+});
+
+test('a file_start with no usable geometry carries no position (UI spawns it)', () => {
+  const item = completeSmall({ x: 'evil', y: null });
+  assert.strictEqual('x' in item, false);
+  assert.strictEqual('xPct' in item, false);
+});
+
 test('rejects an oversized binary chunk', () => {
   const m = makeManager();
   text(m, validStart(CHUNK));
@@ -232,7 +256,7 @@ test('sendFile chunks a small file with ordered headers and a complete signal', 
   };
   m.dataChannel = dc;
   const payload = new Uint8Array(2 * CHUNK + 100).fill(7).buffer;
-  const ok = await m.sendFile('id9', 'small.bin', 'file', payload, '', 10, 20);
+  const ok = await m.sendFile('id9', 'small.bin', 'file', payload, '', { x: 128, y: -80 });
   assert.strictEqual(ok, true);
   // 1 file_start + 3 self-describing binary frames + 1 file_complete
   const binaryFrames = sent.filter((d) => typeof d !== 'string');
@@ -243,6 +267,9 @@ test('sendFile chunks a small file with ordered headers and a complete signal', 
   assert.ok(start && JSON.parse(start).size === 2 * CHUNK + 100);
   assert.ok(complete);
   assert.strictEqual(JSON.parse(start).totalChunks, 3);
+  // v3 dual-write: world x/y plus the derived legacy % for v2 peers.
+  const s = JSON.parse(start);
+  assert.deepStrictEqual({ x: s.x, y: s.y, xPct: s.xPct, yPct: s.yPct }, { x: 128, y: -80, xPct: 10, yPct: -10 });
 });
 
 test('sendFile output round-trips through a receiver byte-for-byte', async () => {

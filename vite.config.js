@@ -1,5 +1,9 @@
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import { processLinkPreviewRequest, MAX_BODY_JSON_BYTES } from './api/link-preview.mjs';
+
+const root = dirname(fileURLToPath(import.meta.url));
 
 const linkPreviewDev = () => ({
   name: 'link-preview-dev',
@@ -37,31 +41,6 @@ const linkPreviewDev = () => ({
   }
 });
 
-// Rewrite sub-page routes so clean URLs like /about serve public/about/index.html
-const subPageFallback = () => ({
-  name: 'sub-page-fallback',
-  configureServer(server) {
-    server.middlewares.use('/about', (req, res, next) => {
-      if (req.url === '/' || req.url === '') {
-        req.url = '/about/index.html';
-      }
-      next();
-    });
-    server.middlewares.use('/how-it-works', (req, res, next) => {
-      if (req.url === '/' || req.url === '') {
-        req.url = '/how-it-works/index.html';
-      }
-      next();
-    });
-    server.middlewares.use('/privacy', (req, res, next) => {
-      if (req.url === '/' || req.url === '') {
-        req.url = '/privacy/index.html';
-      }
-      next();
-    });
-  }
-});
-
 export default defineConfig(({ mode }) => {
   // Fail the production build loudly instead of shipping a bundle that would
   // silently fall back to a dead signaling host.
@@ -80,11 +59,14 @@ export default defineConfig(({ mode }) => {
   build: {
     outDir: '../dist',
     emptyOutDir: true,
-    target: 'esnext'
+    target: 'esnext',
+    rollupOptions: {
+      input: resolve(root, 'src/index.html')
+    }
   },
   server: {
     port: 5173
   },
-  plugins: [subPageFallback(), linkPreviewDev()]
+  plugins: [linkPreviewDev()]
   };
 });

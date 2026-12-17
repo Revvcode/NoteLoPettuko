@@ -1,15 +1,17 @@
 /**
  * NoteLoPettuko — UI Manager (Phase 2)
- * Freeform percentage-positioned canvas blocks, drag-and-drop repositioning, floating FAB, pairing overlay, and toast notifications.
+ * Open pan-and-zoom canvas (world-px blocks, local camera, Pointer Events arbiter), floating FAB, pairing overlay, and toast notifications.
  */
 import { escapeHtml, safeHttpUrl, safeYouTubeId } from './safeHtml.js';
 import { FileManager } from './fileManager.js';
 import '../css/block-actions.css';
-
-// Percentage coordinates are tied to the stable canvas viewport height, never
-// the content-dependent scrollHeight, so a stored % means the same thing on
-// both devices however much content each canvas holds.
-const logicalHeight = (ui) => ui.canvasEl?.clientHeight || window.innerHeight || 1;
+import { resolveCollision, clampResize, sanitizeGeometry, contentBounds } from './geometry.js';
+import {
+  homeCamera, screenToWorld, panBy, zoomAt, zoomTo, applyPinch, spawnPosition,
+  centerOnRect, fitToRect, isRectVisible, edgeIndicatorPosition, clampCamera,
+  unwrapAngle, edgeChipCue
+} from './camera.js';
+import { initialGestureState, reduceGesture, wheelIntent, keyIntent } from './gestures.js';
 
 // Minimum gap between streamed in-progress drag positions (~30/s).
 const LIVE_SYNC_INTERVAL_MS = 33;
@@ -31,22 +33,24 @@ async function loadPdfJs() {
   return pdfjsPromise;
 }
 
-// ── Collision-aware auto-separation ───────────────────────────────────────────
-// A dropped/synced block is nudged only when more than ~40% of it is covered by
-// an existing block. Below that it stays exactly where placed — no grid, no
-// snapping. The nudge searches outward in rings for the nearest clear spot.
-const COLLISION_OVERLAP_THRESHOLD = 0.4;  // fraction of block covered → nudge
-const COLLISION_SEARCH_RINGS = 16;        // max outward rings before giving up
-const COLLISION_CANVAS_MARGIN = 8;        // px clearance kept from canvas edge
-
-// ── Text-block resize handle ───────────────────────────────────────────────────
-// Resized dimensions are stored as % of the canvas (like position) so a card
-// keeps its proportions on mismatched screens. A block that grows in place can
-// bury a neighbour, so resize also runs the collision-resolution check.
-const RESIZE_MIN_WIDTH = 180;          // px floor so cards stay usable
-const RESIZE_MIN_HEIGHT = 72;
-const RESIZE_MAX_WIDTH_RATIO = 0.92;    // ceilings as a fraction of canvas size
-const RESIZE_MAX_HEIGHT_RATIO = 0.85;
+// ── Open canvas (v1.1) ─────────────────────────────────────────────────────
+// Positions and sizes are world px (geometry.js); the local camera maps them
+// to the screen (camera.js); one Pointer Events arbiter decides what each
+// press means (gestures.js). Spec: docs/CANVAS-V1.1-SPEC.md.
+const DEFAULT_CARD_WIDTH = 320;   // world px, every device (spec Q1)
+const DEFAULT_CARD_HEIGHT = 140;  // spawn/collision estimate before layout
+const SKETCH_CARD_WIDTH = 440;    // .drawing-block width (local compose card)
+const SKETCH_CARD_HEIGHT = 450;
+const GRID_BASE = 26;             // dotted grid spacing at 100% (px)
+const GRID_BASE_COMPACT = 22;
+const CAMERA_ANIM_MS = 200;       // nav-button / chip / edit-mode moves (spec Q16)
+const NAV_ZOOM_STEP = 1.25;       // − / + buttons and Ctrl/Cmd + = / −
+const RESTORE_GRACE_MS = 1200;    // after a hello: wait this long for the first restored block
+const RESTORE_SETTLE_MS = 300;    // ...then this long with no new block = burst settled
+const RESTORE_MAX_MS = 120000;    // a stalled transfer can't hold the restore window open past this
+const EDGE_CHIP_TTL_MS = 10000;   // peer-activity chips auto-dismiss (spec Q17)
+const EDGE_CHIP_INSET = 28;
+const EDGE_NAMES = ['top', 'right', 'bottom', 'left'];
 
 export class UIManager {
   constructor() {
@@ -90,7 +94,8 @@ export class UIManager {
     this.currentMediaName = '';
     this.currentPdf = null; // open PDF document in the viewer (or null)
 
-    // Registry of active canvas blocks: blockId -> { el, xPct, yPct }
+    // Registry of active canvas blocks: blockId -> { el, x, y, w?, h? } in
+    // world px (w/h only once explicitly resized).
     this.blocks = new Map();
     this.onPositionChangeCallback = null;
     this.onLivePositionChangeCallback = null;
@@ -100,6 +105,10 @@ export class UIManager {
     // "Almost there…" guard timer (set during 'connecting', cleared on resolved)
     this.connectingTimer = null;
 
+    this.setupWorld();
+    this.setupGestures();
+    this.setupNav();
+    this.setupEdgeChips();
     this.setupFab();
     this.setupMediaViewer();
     this.setupBlockMenuDismissal();
@@ -128,12 +137,12 @@ export class UIManager {
    * no collision nudge and no stored-position change, because the peer sends
    * the authoritative final position_update when the drag ends.
    */
-  applyLivePosition(blockId, xPct, yPct) {
+  applyLivePosition(blockId, geo) {
     const stored = this.blocks.get(blockId);
-    if (!stored || !stored.el || !Number.isFinite(xPct) || !Number.isFinite(yPct)) return;
+    if (!stored || !stored.el || !geo) return;
     const el = stored.el;
     el.classList.add('remote-dragging');
-    this.applyBlockPosition(el, xPct, yPct);
+    this.applyBlockPosition(el, { x: geo.x, y: geo.y });
     clearTimeout(el._remoteDragTimer);
     el._remoteDragTimer = setTimeout(() => el.classList.remove('remote-dragging'), 300);
   }
@@ -358,15 +367,11 @@ export class UIManager {
   showLanding() {
     if (this.landingEl) this.landingEl.classList.remove('hidden');
     if (this.appEl) this.appEl.classList.add('hidden');
-    // Also hide any sub-page frame
-    document.querySelectorAll('.page-frame').forEach(function(el) { el.classList.add('hidden'); });
   }
 
   showApp() {
     if (this.landingEl) this.landingEl.classList.add('hidden');
     if (this.appEl) this.appEl.classList.remove('hidden');
-    // Hide any sub-page frame
-    document.querySelectorAll('.page-frame').forEach(function(el) { el.classList.add('hidden'); });
     // Create a history entry so browser Back returns to the landing page
     if (window.location.pathname === '/' || window.location.pathname === '') {
       window.history.pushState({ canvas: true }, '', window.location.href);
@@ -553,470 +558,795 @@ export class UIManager {
     return false;
   }
 
-  /* ─── Freeform Positioning & Collision Cascade ───────────────────────── */
+  /* ─── World Layer & Camera (v1.1 open canvas) ────────────────────────── */
 
-  getDefaultPosition() {
-    const canvasRect = this.canvasEl.getBoundingClientRect();
-    const canvasWidth = canvasRect.width || window.innerWidth || 1;
-    const canvasHeight = logicalHeight(this);
-    const blockWidthPx = Math.min(320, canvasWidth * 0.85);
-    const blockHeightPx = 140;
-    const targetLeftPx = (canvasWidth - blockWidthPx) / 2;
-    const targetTopPx = this.canvasEl.scrollTop + 60;
-    const xPct = (targetLeftPx / canvasWidth) * 100;
-    const yPct = (targetTopPx / canvasHeight) * 100;
-    const others = this.collectOtherRects(null);
-    let pos = { xPct: parseFloat(xPct.toFixed(1)), yPct: parseFloat(yPct.toFixed(1)) };
-    if (others.length) {
-      const probe = this.rectFromPos(xPct, yPct, blockWidthPx, blockHeightPx);
-      if (this.anyOverlap(probe, others)) {
-        const clearRect = this.clearRectFromSearch(probe, others);
-        if (clearRect) pos = this.rectToPos(clearRect);
+  /**
+   * All blocks live in `#world`, styled `translate(tx, ty) scale(z)` with
+   * transform-origin 0 0 (camera.js). Block left/top/width/height are world
+   * px; the camera is local to this device and never synced.
+   */
+  setupWorld() {
+    this.worldEl = document.getElementById('world');
+    if (!this.worldEl && this.canvasEl) {
+      this.worldEl = document.createElement('div');
+      this.worldEl.id = 'world';
+      this.worldEl.className = 'canvas-world';
+      this.canvasEl.appendChild(this.worldEl);
+    }
+    this.camera = homeCamera();
+    this.cameraTouched = false;   // user has moved the camera (gates the restore auto-fit)
+    this.autoFitDone = false;
+    this.camAnim = null;
+    this.gestureActive = false;
+    this.restoring = false;       // a sync_hello restore burst is in flight
+    this.restoredCount = 0;
+    this.restoreFiles = new Set(); // restored file blocks still transferring
+    this.restoreStartedAt = 0;
+    this.restoreTimer = null;
+    this.applyCamera();
+    // The surface is overflow:hidden but can still be scrolled by focus() or
+    // scrollIntoView; any such scroll would silently offset every block.
+    this.canvasEl?.addEventListener('scroll', () => {
+      if (this.canvasEl.scrollTop || this.canvasEl.scrollLeft) {
+        this.canvasEl.scrollTop = 0;
+        this.canvasEl.scrollLeft = 0;
+      }
+    });
+  }
+
+  viewportSize() {
+    return {
+      width: this.canvasEl?.clientWidth || window.innerWidth || 1,
+      height: this.canvasEl?.clientHeight || window.innerHeight || 1
+    };
+  }
+
+  isCompactViewport() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 600px)').matches;
+  }
+
+  /** Write the camera to the world transform and the dotted-grid variables. */
+  applyCamera() {
+    if (!this.worldEl || !this.canvasEl) return;
+    const { tx, ty, z } = this.camera;
+    this.worldEl.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    // The grid is anchored to the world: spacing scales with zoom, doubles
+    // below 50% so it never turns to noise, and the dots fade slightly there.
+    const base = this.isCompactViewport() ? GRID_BASE_COMPACT : GRID_BASE;
+    const step = base * z * (z < 0.5 ? 2 : 1);
+    const s = this.canvasEl.style;
+    s.setProperty('--grid-step', `${step}px`);
+    s.setProperty('--grid-x', `${tx + step / 2}px`);
+    s.setProperty('--grid-y', `${ty + step / 2}px`);
+    s.setProperty('--grid-dot', `${Math.min(1.2, Math.max(0.5, 0.7 * z))}px`);
+    s.setProperty('--grid-alpha', z < 0.5 ? '0.055' : '0.08');
+    if (this.zoomLabelEl) this.zoomLabelEl.textContent = `${Math.round(z * 100)}%`;
+    this.renderEdgeChips?.();
+  }
+
+  /** `cam` held inside the soft pan bounds for the current board (camera.js clampCamera). */
+  boundedCamera(cam) {
+    return clampCamera(cam, contentBounds(this.collectOtherRects(null)), this.viewportSize());
+  }
+
+  /**
+   * A user-driven camera change (pan, wheel, pinch, arrow keys): cancels any
+   * running animation and keeps the camera inside the soft pan bounds.
+   */
+  setCamera(cam) {
+    this.cancelCameraAnim();
+    this.camera = this.boundedCamera(cam);
+    this.cameraTouched = true;
+    this.applyCamera();
+  }
+
+  prefersReducedMotion() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  /**
+   * Ease the camera to `target` (~200 ms ease-out; instant under
+   * prefers-reduced-motion). `touch: false` is for automatic moves (the
+   * restore auto-fit) that must not count as the user moving the camera.
+   */
+  animateCameraTo(target, { duration = CAMERA_ANIM_MS, touch = true } = {}) {
+    this.cancelCameraAnim();
+    target = this.boundedCamera(target); // zoom-out steps, fit, centre-on-card
+    if (touch) this.cameraTouched = true;
+    const from = this.camera;
+    const same = Math.abs(from.tx - target.tx) < 0.5 && Math.abs(from.ty - target.ty) < 0.5 && Math.abs(from.z - target.z) < 0.001;
+    if (same || duration <= 0 || this.prefersReducedMotion()) {
+      this.camera = target;
+      this.applyCamera();
+      return;
+    }
+    const anim = { raf: 0, timer: 0, target };
+    const finish = () => {
+      cancelAnimationFrame(anim.raf);
+      clearTimeout(anim.timer);
+      if (this.camAnim === anim) this.camAnim = null;
+      this.camera = target;
+      this.applyCamera();
+      if (!this.gestureActive) this.worldEl?.classList.remove('is-moving');
+    };
+    this.camAnim = anim;
+    this.worldEl?.classList.add('is-moving');
+    const t0 = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / duration);
+      if (t >= 1) { finish(); return; }
+      const e = 1 - (1 - t) ** 3; // ease-out cubic
+      this.camera = {
+        tx: from.tx + (target.tx - from.tx) * e,
+        ty: from.ty + (target.ty - from.ty) * e,
+        z: from.z + (target.z - from.z) * e
+      };
+      this.applyCamera();
+      anim.raf = requestAnimationFrame(step);
+    };
+    anim.raf = requestAnimationFrame(step);
+    // A background tab pauses rAF: snap to the target rather than get stuck.
+    anim.timer = setTimeout(finish, duration + 80);
+  }
+
+  cancelCameraAnim() {
+    const anim = this.camAnim;
+    if (!anim) return;
+    cancelAnimationFrame(anim.raf);
+    clearTimeout(anim.timer);
+    this.camAnim = null;
+    if (!this.gestureActive) this.worldEl?.classList.remove('is-moving');
+  }
+
+  /** Viewport (client) point → world point. */
+  clientToWorld(clientX, clientY) {
+    const r = this.canvasEl.getBoundingClientRect();
+    return screenToWorld(this.camera, { x: clientX - r.left, y: clientY - r.top });
+  }
+
+  /** Top-left for a default-size card dropped with its header under the pointer. */
+  dropPointToWorld(clientX, clientY) {
+    if (!this.canvasEl || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
+    const p = this.clientToWorld(clientX, clientY);
+    return { x: Math.round(p.x - DEFAULT_CARD_WIDTH / 2), y: Math.round(p.y - 20) };
+  }
+
+  /* ─── Navigation: cluster, shortcuts, fit, restore auto-fit ───────────── */
+
+  setupNav() {
+    this.navEl = document.getElementById('canvas-nav');
+    this.zoomLabelEl = document.getElementById('nav-zoom-pct');
+    if (this.zoomLabelEl) this.zoomLabelEl.textContent = `${Math.round(this.camera.z * 100)}%`;
+    document.getElementById('nav-zoom-out')?.addEventListener('click', () => this.zoomByStep(1 / NAV_ZOOM_STEP));
+    document.getElementById('nav-zoom-in')?.addEventListener('click', () => this.zoomByStep(NAV_ZOOM_STEP));
+    this.zoomLabelEl?.addEventListener('click', () => this.resetZoom());
+    document.getElementById('nav-fit')?.addEventListener('click', () => this.fitToContent());
+    window.addEventListener('keydown', (e) => this.handleNavKey(e));
+  }
+
+  viewportCenter() {
+    const { width, height } = this.viewportSize();
+    return { x: width / 2, y: height / 2 };
+  }
+
+  /** ± about the viewport centre, animated. */
+  zoomByStep(factor) {
+    this.animateCameraTo(zoomAt(this.baseCamera(), this.viewportCenter(), factor));
+  }
+
+  /** 100% about the viewport centre, animated. */
+  resetZoom() {
+    this.animateCameraTo(zoomTo(this.baseCamera(), this.viewportCenter(), 1));
+  }
+
+  /**
+   * Where the camera is heading: the running animation's target, else the
+   * current camera. Steps compound from here so rapid clicks / held keys land
+   * on the zoom the user asked for, not a mid-frame interpolation.
+   */
+  baseCamera() {
+    return this.camAnim?.target || this.camera;
+  }
+
+  /** A dialog or overlay owns the keyboard: pairing, media viewer, <dialog>. */
+  isModalOpen() {
+    const open = (el) => !!el && !el.classList.contains('hidden');
+    return open(this.mediaViewerOverlayEl) || open(this.pairingOverlayEl) || !!document.querySelector('dialog[open], [role="dialog"]:not(.hidden)');
+  }
+
+  /** Camera framing every block, or the home framing on an empty canvas. */
+  fitCamera() {
+    const bounds = contentBounds(this.collectOtherRects(null));
+    return fitToRect(bounds, this.viewportSize(), { mobile: this.isCompactViewport() });
+  }
+
+  fitToContent() {
+    this.animateCameraTo(this.fitCamera());
+  }
+
+  /** Keyboard shortcuts (spec Q13): only with the app shell up, never from a text field. */
+  handleNavKey(e) {
+    if (!this.appEl || this.appEl.classList.contains('hidden')) return;
+    if (this.isModalOpen()) return;
+    const a = document.activeElement;
+    // isContentEditable also covers contenteditable="plaintext-only".
+    const textFocus = !!(a && (a.isContentEditable || a.closest?.('input, textarea, select')));
+    // Arrow keys pan only when nothing else (button, audio control…) owns focus.
+    const surfaceFocused = !a || a === document.body || a === this.canvasEl;
+    const intent = keyIntent({
+      key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey,
+      shiftKey: e.shiftKey, altKey: e.altKey, textFocus, surfaceFocused
+    });
+    if (!intent) return;
+    e.preventDefault(); // also stops the browser's own page zoom on Ctrl/Cmd + = / -
+    switch (intent.type) {
+      case 'zoomIn': this.zoomByStep(NAV_ZOOM_STEP); break;
+      case 'zoomOut': this.zoomByStep(1 / NAV_ZOOM_STEP); break;
+      case 'zoomReset': this.resetZoom(); break;
+      case 'fit': this.fitToContent(); break;
+      case 'pan': this.setCamera(panBy(this.camera, intent.dx, intent.dy)); break;
+      default: break;
+    }
+  }
+
+  /**
+   * A sync_hello restore burst may be starting (the channel just opened or a
+   * hello arrived). Blocks that arrive now are a restore, not live peer
+   * activity: no edge chips, and once the burst settles the camera fits to
+   * the content one time (if the user hasn't moved it).
+   */
+  beginRestore() {
+    if (!this.restoring) this.restoreStartedAt = Date.now();
+    this.restoring = true;
+    this.armRestoreTimer(RESTORE_GRACE_MS);
+  }
+
+  armRestoreTimer(ms) {
+    clearTimeout(this.restoreTimer);
+    this.restoreTimer = setTimeout(() => this.settleRestore(), ms);
+  }
+
+  settleRestore() {
+    // Not settled while a restored file is still arriving (files are re-sent
+    // one at a time, so the next start card can be a long transfer away) or
+    // while the user is mid-drag / mid-stroke. A stalled transfer can't hold
+    // the window open forever.
+    const stalled = Date.now() - (this.restoreStartedAt || 0) > RESTORE_MAX_MS;
+    if (!stalled && (this.restoreFiles.size > 0 || this.gestureActive || this.dragOp || this.resizeOp || this.sketchPad)) {
+      this.armRestoreTimer(RESTORE_SETTLE_MS);
+      return;
+    }
+    this.restoring = false;
+    this.restoreFiles.clear();
+    const arrived = this.restoredCount;
+    this.restoredCount = 0;
+    if (!arrived || this.autoFitDone || this.cameraTouched || this.blocks.size === 0) return;
+    this.autoFitDone = true;
+    this.animateCameraTo(this.fitCamera(), { touch: false });
+  }
+
+  /** Every block creation funnels here (local ones are ignored). */
+  onBlockArrived(blockId, local, { file = false } = {}) {
+    if (local) return;
+    if (this.restoring) {
+      this.restoredCount += 1;
+      if (file) this.restoreFiles.add(blockId);
+      this.armRestoreTimer(RESTORE_SETTLE_MS);
+      return;
+    }
+    this.addPeerEvent(blockId);
+  }
+
+  /** A restored file finished arriving: its block now has its real size. */
+  onFileArrived(blockId) {
+    if (!this.restoring || !this.restoreFiles.delete(blockId)) return;
+    this.armRestoreTimer(RESTORE_SETTLE_MS);
+  }
+
+  /** The peer finished moving a block (position_update, never position_live). */
+  notifyPeerMoved(blockId) {
+    if (!this.restoring) this.addPeerEvent(blockId);
+  }
+
+  /* ─── Off-screen Peer Edge Chips (spec Q17) ───────────────────────────── */
+
+  setupEdgeChips() {
+    this.peerEvents = [];   // [{ id, at }], newest last
+    this.chipEls = {};
+    this.chipTimer = null;
+    this.chipsShown = false;
+    window.addEventListener('resize', () => { this.navRight = undefined; });
+    if (!this.canvasEl) return;
+    this.edgeLayerEl = document.createElement('div');
+    this.edgeLayerEl.className = 'edge-chip-layer';
+    this.edgeLayerEl.setAttribute('aria-live', 'polite');
+    this.canvasEl.appendChild(this.edgeLayerEl);
+  }
+
+  addPeerEvent(blockId) {
+    this.peerEvents = this.peerEvents.filter((ev) => ev.id !== blockId);
+    this.peerEvents.push({ id: blockId, at: Date.now() });
+    if (this.peerEvents.length > 50) this.peerEvents.shift();
+    this.pulseId = blockId; // the chip that ends up pointing at it pulses once
+    this.renderEdgeChips();
+  }
+
+  /** Short type cue for a chip, read from the card itself: Note, Link, Photo, Sketch, Voice, File. */
+  blockKindOf(el) {
+    const tag = (el.querySelector('.block-tag')?.textContent || '').toLowerCase();
+    if (tag.includes('voice') || el.querySelector('audio')) return 'Voice';
+    if (tag.includes('sketch') || el.classList.contains('drawing-block')) return 'Sketch';
+    if (tag.includes('link')) return 'Link';
+    if (tag.includes('note')) return 'Note';
+    const name = (el.querySelector('.file-name')?.textContent || '').toLowerCase();
+    if (name.startsWith('sketch_')) return 'Sketch';
+    if (el.querySelector('img')) return 'Photo';
+    if (el.querySelector('video')) return 'Video';
+    return 'File';
+  }
+
+  /** World rect for a chip: stored position, laid-out size (or the default card). */
+  chipRectOf(stored) {
+    return {
+      x: stored.x, y: stored.y,
+      w: stored.el.offsetWidth || DEFAULT_CARD_WIDTH,
+      h: stored.el.offsetHeight || DEFAULT_CARD_HEIGHT
+    };
+  }
+
+  /**
+   * One chip per viewport edge, counting the off-screen events on that edge;
+   * it points at the newest. Events clear when their block is on screen, was
+   * removed, or after 10 s.
+   */
+  renderEdgeChips() {
+    // Runs on every camera frame: with nothing to show (the usual case) there
+    // is no work and no layout read.
+    if (!this.edgeLayerEl || (!this.peerEvents.length && !this.chipsShown)) return;
+    const now = Date.now();
+    const vp = this.viewportSize();
+    const groups = {};
+    this.peerEvents = this.peerEvents.filter((ev) => {
+      const stored = this.blocks.get(ev.id);
+      if (!stored || !stored.el || now - ev.at > EDGE_CHIP_TTL_MS) return false;
+      const rect = this.chipRectOf(stored);
+      if (isRectVisible(this.camera, rect, vp)) return false;
+      const pos = edgeIndicatorPosition(this.camera, rect, vp, EDGE_CHIP_INSET);
+      if (!pos) return false;
+      const g = groups[pos.edge] || (groups[pos.edge] = { count: 0, kinds: [] });
+      g.count += 1;
+      g.kinds.push(this.blockKindOf(stored.el));
+      g.newest = ev;       // events are in arrival order, so the last wins
+      g.pos = pos;
+      return true;
+    });
+
+    // Keep bottom-edge chips clear of the nav cluster (left) and the FAB (right).
+    // Measured once per window size, not per frame.
+    if (this.navRight === undefined && this.navEl) this.navRight = this.navEl.getBoundingClientRect().right + 24;
+    const navRight = this.navRight || 0;
+    this.chipsShown = false;
+    for (const edge of EDGE_NAMES) {
+      const g = groups[edge];
+      let el = this.chipEls[edge];
+      if (!g) { if (el) el.hidden = true; continue; }
+      this.chipsShown = true;
+      if (!el) el = this.chipEls[edge] = this.createEdgeChip(edge);
+      let { x, y } = g.pos;
+      if (y > vp.height - 84 && navRight < vp.width - 100) x = Math.min(Math.max(x, navRight), vp.width - 100);
+      el.hidden = false;
+      el.style.left = `${Math.round(x)}px`;
+      el.style.top = `${Math.round(y)}px`;
+      el.dataset.id = g.newest.id;
+      // Exact bearing to the newest item, unwrapped so the arrow turns the short way.
+      const angle = unwrapAngle(el._angle, g.pos.angle);
+      if (angle !== el._angle) {
+        el._angle = angle;
+        el.style.setProperty('--chip-angle', `${angle.toFixed(4)}rad`);
+      }
+      const cue = edgeChipCue(g.kinds);
+      const label = el.querySelector('.edge-chip-label');
+      if (label.textContent !== cue) label.textContent = cue;
+      el.setAttribute('aria-label', g.count === 1
+        ? `New ${g.kinds[0].toLowerCase()} from your other device, off screen ${edge}. Go to it`
+        : `${g.count} new items from your other device, off screen ${edge}. Go to the newest`);
+      if (this.pulseId && this.pulseId === g.newest.id) {
+        el.classList.remove('is-pulsing');
+        void el.offsetWidth; // restart the one-shot animation (only on a new event)
+        el.classList.add('is-pulsing');
       }
     }
-    const maxXPct = Math.max(0, ((canvasWidth - blockWidthPx) / canvasWidth) * 100);
-    pos.xPct = Math.min(Math.max(2, pos.xPct), maxXPct);
-    pos.yPct = Math.max(2, pos.yPct);
-    return pos;
+    this.pulseId = null;
+
+    clearTimeout(this.chipTimer);
+    if (this.peerEvents.length) {
+      const next = Math.min(...this.peerEvents.map((ev) => ev.at)) + EDGE_CHIP_TTL_MS - now;
+      this.chipTimer = setTimeout(() => this.renderEdgeChips(), Math.max(50, next + 20));
+    }
   }
 
+  createEdgeChip(edge) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = `edge-chip edge-chip-${edge}`;
+    el.hidden = true;
+    el.innerHTML = `
+      <svg class="edge-chip-arrow" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="edge-chip-label"></span>`;
+    el.addEventListener('animationend', (e) => {
+      if (e.animationName === 'edgeChipPulse') el.classList.remove('is-pulsing');
+    });
+    el.addEventListener('click', () => {
+      const stored = this.blocks.get(el.dataset.id);
+      if (!stored || !stored.el) return;
+      // Keep the current zoom; just bring the newest block to the centre.
+      this.animateCameraTo(centerOnRect(this.chipRectOf(stored), this.viewportSize(), this.camera.z));
+    });
+    this.edgeLayerEl.appendChild(el);
+    return el;
+  }
+
+  /* ─── Freeform Positioning & Collision (world px) ────────────────────── */
+
   /**
-   * Place a block from % coordinates. Converted to px at the moment of
-   * applying: CSS percentage `top` would resolve against the canvas's current
-   * height, which changes as this method itself grows the canvas.
+   * Where a new local card goes (spec Q15): centred on the viewport centre in
+   * world px, then nudged clear of existing blocks. Integer world { x, y }.
    */
-  applyBlockPosition(blockEl, xPct, yPct, wPct, hPct) {
-    const canvasWidth = this.canvasEl.clientWidth || window.innerWidth || 1;
-    const canvasHeight = logicalHeight(this);
-    const blockWidthPx = blockEl.offsetWidth || 320;
-    const maxXPct = Math.max(0, ((canvasWidth - blockWidthPx) / canvasWidth) * 100);
+  getDefaultPosition(w = DEFAULT_CARD_WIDTH, h = DEFAULT_CARD_HEIGHT) {
+    const pos = spawnPosition(this.camera, this.viewportSize(), w, h);
+    const r = resolveCollision({ x: pos.x, y: pos.y, w, h }, this.collectOtherRects(null));
+    return { x: r.x, y: r.y };
+  }
 
-    const clampedXPct = Math.min(Math.max(0, xPct), maxXPct);
-    const clampedYPct = Math.max(0, yPct);
-
-    blockEl.style.left = `${(clampedXPct / 100) * canvasWidth}px`;
-    blockEl.style.top = `${(clampedYPct / 100) * canvasHeight}px`;
-
-    // Optional resized dimensions — carried as % of canvas, converted back to
-    // px here, so a resized card keeps its proportions on the paired device.
-    if (wPct !== undefined && hPct !== undefined) {
-      blockEl.style.width = `${(wPct / 100) * canvasWidth}px`;
-      blockEl.style.height = `${(hPct / 100) * canvasHeight}px`;
+  /** Place a block at world { x, y } (and an explicit w/h if it was resized). */
+  applyBlockPosition(blockEl, geo) {
+    if (!blockEl || !geo) return;
+    blockEl.style.left = `${geo.x}px`;
+    blockEl.style.top = `${geo.y}px`;
+    if (Number.isFinite(geo.w) && Number.isFinite(geo.h)) {
+      blockEl.style.width = `${geo.w}px`;
+      blockEl.style.height = `${geo.h}px`;
       blockEl.classList.add('resized'); // clip content to the fixed box
     }
-
-    // Grow the canvas when a block extends beyond the fold.
-    const blockTopPx = (clampedYPct / 100) * canvasHeight;
-    const blockHeightPx = blockEl.offsetHeight || 200;
-    if (blockTopPx + blockHeightPx + 32 > this.canvasEl.scrollHeight) {
-      this.canvasEl.style.minHeight = `${blockTopPx + blockHeightPx + 300}px`;
-    }
   }
 
-  /* ─── Collision Detection (pixel-space, rendered sizes) ────────────────── */
+  /** The geometry a block syncs: x/y, plus w/h only when explicitly resized. */
+  blockGeometry(stored) {
+    if (!stored) return null;
+    return {
+      x: stored.x,
+      y: stored.y,
+      ...(Number.isFinite(stored.w) && Number.isFinite(stored.h) ? { w: stored.w, h: stored.h } : {})
+    };
+  }
 
   /**
-   * True when two rects overlap by more than the nudge threshold. The ratio is
-   * intersection ÷ area of the smaller rect, so either block hiding the other
-   * trips the check regardless of which one was moved.
+   * A block's world rect for collision. Size comes from offsetWidth/Height,
+   * which ignore the ancestor scale, so auto-height cards (notes, previews,
+   * media) are measured as they really are.
    */
-  overlapsSignificantly(a, b) {
-    const interW = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
-    const interH = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-    if (!interW || !interH) return false;
-    const inter = interW * interH;
-    const minArea = Math.min(a.width * a.height, b.width * b.height);
-    if (minArea <= 0) return false;
-    return inter / minArea > COLLISION_OVERLAP_THRESHOLD;
+  worldRectOf(stored) {
+    return { x: stored.x, y: stored.y, w: stored.el.offsetWidth, h: stored.el.offsetHeight };
   }
 
-  anyOverlap(rect, others) {
-    for (const o of others) {
-      if (this.overlapsSignificantly(rect, o)) return true;
-    }
-    return false;
-  }
-
-  /** Rendered rects of every block except `excludeId` (viewport px). */
   collectOtherRects(excludeId = null) {
     const rects = [];
     for (const [id, b] of this.blocks.entries()) {
-      if (id === excludeId || !b || !b.el) continue;
-      const r = b.el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue; // not laid out yet
+      if (id === excludeId || !b || !b.el || !Number.isFinite(b.x)) continue;
+      const r = this.worldRectOf(b);
+      if (r.w <= 0 || r.h <= 0) continue; // not laid out yet
       rects.push(r);
     }
     return rects;
   }
 
   /**
-   * Map a % position to the viewport rect a block of that size would occupy.
-   * Inverts the px→% math used in drag drop / onEnd so search coordinates line
-   * up with what applyBlockPosition will actually render.
+   * Acting-device collision check (spec Q4): nudge the block clear of the
+   * others if it is buried, store the result, and report what happened.
+   * Receivers never call this — they take the sender's position as-is.
    */
-  rectFromPos(xPct, yPct, width, height) {
-    const canvasRect = this.canvasEl.getBoundingClientRect();
-    const canvasWidth = this.canvasEl.clientWidth || window.innerWidth || 1;
-    const canvasHeight = logicalHeight(this);
-    const left = canvasRect.left + (xPct / 100) * canvasWidth;
-    const top = canvasRect.top + (yPct / 100) * canvasHeight - this.canvasEl.scrollTop;
-    return { left, top, right: left + width, bottom: top + height, width, height };
-  }
-
-  /**
-   * Map a viewport rect back to canvas % coords (same inversion as onEnd).
-   */
-  rectToPos(rect) {
-    const canvasRect = this.canvasEl.getBoundingClientRect();
-    const canvasWidth = this.canvasEl.clientWidth || window.innerWidth || 1;
-    const canvasHeight = logicalHeight(this);
-    const leftPx = rect.left - canvasRect.left;
-    const topPx = rect.top - canvasRect.top + this.canvasEl.scrollTop;
-    let xPct = parseFloat(((leftPx / canvasWidth) * 100).toFixed(1));
-    const maxXPct = Math.max(0, ((canvasWidth - rect.width) / canvasWidth) * 100);
-    xPct = Math.min(Math.max(0, xPct), maxXPct);
-    const yPct = Math.max(0, parseFloat(((topPx / canvasHeight) * 100).toFixed(1)));
-    return { xPct, yPct };
-  }
-
-  /**
-   * Search outward from `rect` in expanding rings (cardinal + diagonal) for the
-   * nearest spot that doesn't significantly overlap any `others` rect, clamped
-   * inside the visible canvas. Returns the nudged viewport rect, or null if no
-   * clear space exists within the search radius. Nearest is decided by true
-   * Euclidean distance so off-axis candidates don't unfairly win.
-   */
-  clearRectFromSearch(rect, others) {
-    const stepX = Math.max(14, Math.round(rect.width * 0.5));
-    const stepY = Math.max(14, Math.round(rect.height * 0.45));
-    const dirs = [
-      [0, 1],  [1, 0],  [-1, 0], [0, -1],
-      [1, 1],  [1, -1], [-1, 1], [-1, -1]
-    ];
-
-    const candidates = [];
-    for (let ring = 1; ring <= COLLISION_SEARCH_RINGS; ring++) {
-      for (const [dx, dy] of dirs) {
-        const left = rect.left + dx * stepX * ring;
-        const top = rect.top + dy * stepY * ring;
-        candidates.push({
-          left,
-          top,
-          width: rect.width,
-          height: rect.height,
-          dist: Math.round(Math.hypot(dx * stepX * ring, dy * stepY * ring))
-        });
-      }
-    }
-    candidates.sort((p, q) => p.dist - q.dist);
-
-    const canvasRect = this.canvasEl.getBoundingClientRect();
-    const maxLeft = canvasRect.left + this.canvasEl.clientWidth - rect.width - COLLISION_CANVAS_MARGIN;
-    const minLeft = canvasRect.left + COLLISION_CANVAS_MARGIN;
-
-    for (const c of candidates) {
-      c.left = Math.min(Math.max(c.left, minLeft), Math.max(minLeft, maxLeft));
-      if (c.top < canvasRect.top + COLLISION_CANVAS_MARGIN) {
-        c.top = canvasRect.top + COLLISION_CANVAS_MARGIN;
-      }
-      c.right = c.left + c.width;
-      c.bottom = c.top + c.height;
-      if (!this.anyOverlap(c, others)) return c;
-    }
-    return null;
-  }
-
-  /**
-   * If `blockEl` currently overlaps an existing block by >40%, return the
-   * nearest clear { xPct, yPct }. Returns null when the block is in the clear.
-   */
-  resolveCollisionForElement(blockEl, excludeId) {
-    const others = this.collectOtherRects(excludeId);
-    if (!others.length) return null;
-
-    const rect = blockEl.getBoundingClientRect();
-    if (!this.anyOverlap(rect, others)) return null;
-
-    const clearRect = this.clearRectFromSearch(rect, others);
-    if (!clearRect) return null;
-    return this.rectToPos(clearRect);
-  }
-
-  setupDrag(blockEl, blockId) {
-    const dragHeader = blockEl.querySelector('.block-header');
-    if (!dragHeader) return;
-    let isDragging = false;
-    let startX = 0;
-    let startY = 0;
-    let initialLeftPx = 0;
-    let initialTopPx = 0;
-    let lastLiveSentAt = 0;
-
-    const onStart = (clientX, clientY) => {
-      isDragging = true;
-      blockEl.classList.add('dragging');
-      const canvasRect = this.canvasEl.getBoundingClientRect();
-      const blockRect = blockEl.getBoundingClientRect();
-      startX = clientX;
-      startY = clientY;
-      initialLeftPx = blockRect.left - canvasRect.left;
-      initialTopPx = blockRect.top - canvasRect.top + this.canvasEl.scrollTop;
-    };
-
-    const onMove = (clientX, clientY) => {
-      if (!isDragging) return;
-      const canvasWidth = this.canvasEl.clientWidth || window.innerWidth || 1;
-      const canvasHeight = logicalHeight(this);
-      // Rendered as px during the drag, consistent with applyBlockPosition.
-      const leftPx = Math.max(0, Math.min(initialLeftPx + clientX - startX, canvasWidth - blockEl.offsetWidth));
-      const topPx = Math.max(0, initialTopPx + clientY - startY);
-      blockEl.style.left = `${leftPx}px`;
-      blockEl.style.top = `${topPx}px`;
-
-      // Stream the in-progress position to the peer, at most ~30 times a second.
-      const now = performance.now();
-      if (this.onLivePositionChangeCallback && now - lastLiveSentAt >= LIVE_SYNC_INTERVAL_MS) {
-        lastLiveSentAt = now;
-        this.onLivePositionChangeCallback(
-          blockId,
-          parseFloat(((leftPx / canvasWidth) * 100).toFixed(2)),
-          parseFloat(((topPx / canvasHeight) * 100).toFixed(2))
-        );
-      }
-    };
-
-    const onEnd = () => {
-      if (!isDragging) return;
-      isDragging = false;
-      blockEl.classList.remove('dragging');
-      const canvasWidth = this.canvasEl.clientWidth || window.innerWidth || 1;
-      const canvasHeight = logicalHeight(this);
-      const blockRect = blockEl.getBoundingClientRect();
-      const canvasRect = this.canvasEl.getBoundingClientRect();
-      const leftPx = blockRect.left - canvasRect.left;
-      const topPx = blockRect.top - canvasRect.top + this.canvasEl.scrollTop;
-      let xPct = parseFloat(((leftPx / canvasWidth) * 100).toFixed(1));
-      let yPct = parseFloat(((topPx / canvasHeight) * 100).toFixed(1));
-      // Collision-aware: a drop that buries this block under another nudges it
-      // to the nearest clear space instead of leaving it hidden.
-      const resolved = this.resolveCollisionForElement(blockEl, blockId);
-      if (resolved) {
-        xPct = resolved.xPct;
-        yPct = resolved.yPct;
-        this.applyBlockPosition(blockEl, xPct, yPct);
-      }
-      const stored = this.blocks.get(blockId);
-      if (stored) {
-        stored.xPct = xPct;
-        stored.yPct = yPct;
-        // A deliberate drag redefines the block's home (desktop) spot.
-        stored.homeXPct = xPct;
-        stored.homeYPct = yPct;
-      }
-      // Sync the final (possibly nudged) position. Carry the stored dimensions
-      // so a drag also re-syncs a resize the peer might have missed.
-      if (this.onPositionChangeCallback) {
-        this.onPositionChangeCallback(blockId, xPct, yPct, stored && stored.wPct, stored && stored.hPct);
-      }
-    };
-
-    const isControl = (target) => target.closest('button') || target.closest('a') || target.closest('input');
-
-    dragHeader.addEventListener('mousedown', (e) => {
-      if (isControl(e.target)) return;
-      e.preventDefault();
-      onStart(e.clientX, e.clientY);
-      const handleMouseMove = (me) => onMove(me.clientX, me.clientY);
-      const handleMouseUp = () => {
-        onEnd();
-        window.removeEventListener('mousemove', handleMouseMove);
-        window.removeEventListener('mouseup', handleMouseUp);
-      };
-      window.addEventListener('mousemove', handleMouseMove);
-      window.addEventListener('mouseup', handleMouseUp);
-    });
-
-    dragHeader.addEventListener('touchstart', (e) => {
-      if (isControl(e.target)) return;
-      if (e.touches.length !== 1) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const touch = e.touches[0];
-      onStart(touch.clientX, touch.clientY);
-      const handleTouchMove = (te) => {
-        if (te.touches.length !== 1) return;
-        te.preventDefault();
-        onMove(te.touches[0].clientX, te.touches[0].clientY);
-      };
-      const handleTouchEnd = () => {
-        onEnd();
-        window.removeEventListener('touchmove', handleTouchMove);
-        window.removeEventListener('touchend', handleTouchEnd);
-        window.removeEventListener('touchcancel', handleTouchEnd);
-      };
-      window.addEventListener('touchmove', handleTouchMove, { passive: false });
-      window.addEventListener('touchend', handleTouchEnd);
-      window.addEventListener('touchcancel', handleTouchEnd);
-    }, { passive: false });
-  }
-
-  /* ─── Resize (text blocks) ─────────────────────────────────────────────── */
-
-  /**
-   * Bottom-right resize handle for text blocks. Pointer-dragging the handle
-   * sets an explicit width/height on the block (clamped to sensible min/max);
-   * on release the final %-of-canvas dimensions are stored and synced, and the
-   * block re-runs collision resolution in case growing buried a neighbour.
-   */
-  setupResize(blockEl, blockId) {
-    const handle = blockEl.querySelector('.block-resize');
-    if (!handle) return;
-
-    let active = false;
-    let startX = 0;
-    let startY = 0;
-    let startW = 0;
-    let startH = 0;
-    let moved = false;
-
-    const onStart = (clientX, clientY) => {
-      active = true;
-      moved = false;
-      startX = clientX;
-      startY = clientY;
-      startW = blockEl.offsetWidth;
-      startH = blockEl.offsetHeight;
-      blockEl.classList.add('resized');            // clip content to the box
-      blockEl.style.width = `${startW}px`;         // freeze to px so growth
-      blockEl.style.height = `${startH}px`;        // doesn't reflow the block
-    };
-
-    const doResize = (clientX, clientY) => {
-      if (!active) return;
-      const canvasRect = this.canvasEl.getBoundingClientRect();
-      const maxW = Math.max(RESIZE_MIN_WIDTH, canvasRect.width * RESIZE_MAX_WIDTH_RATIO);
-      const maxH = Math.max(RESIZE_MIN_HEIGHT, canvasRect.height * RESIZE_MAX_HEIGHT_RATIO);
-      const w = Math.min(maxW, Math.max(RESIZE_MIN_WIDTH, startW + (clientX - startX)));
-      const h = Math.min(maxH, Math.max(RESIZE_MIN_HEIGHT, startH + (clientY - startY)));
-      blockEl.style.width = `${w}px`;
-      blockEl.style.height = `${h}px`;
-      moved = true;
-    };
-
-    const onEnd = () => {
-      if (!active) return;
-      active = false;
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onTouchEnd);
-      window.removeEventListener('touchcancel', onTouchCancel);
-      if (moved) this.finalizeResize(blockEl, blockId);
-    };
-
-    // Hoisted so the shared onEnd can unbind them.
-    const onMouseMove = (e) => doResize(e.clientX, e.clientY);
-    const onMouseUp = () => onEnd();
-    const onTouchMove = (te) => {
-      if (te.touches.length === 1) doResize(te.touches[0].clientX, te.touches[0].clientY);
-    };
-    const onTouchEnd = () => onEnd();
-    const onTouchCancel = () => {
-      active = false;
-    };
-
-    handle.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button') || e.target.closest('a')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      onStart(e.clientX, e.clientY);
-      window.addEventListener('mousemove', onMouseMove);
-      window.addEventListener('mouseup', onMouseUp);
-    });
-
-    // touch-action: none (CSS) suppresses scroll/gesture during a resize drag.
-    handle.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
-      e.stopPropagation();
-      onStart(e.touches[0].clientX, e.touches[0].clientY);
-      window.addEventListener('touchmove', onTouchMove, { passive: true });
-      window.addEventListener('touchend', onTouchEnd);
-      window.addEventListener('touchcancel', onTouchCancel);
-    }, { passive: true });
-  }
-
-  /**
-   * Store the block's final %-of-canvas dimensions, re-run collision resolution
-   * (growing in place can newly overlap a neighbour), then sync both position
-   * and dimensions to the paired device.
-   */
-  finalizeResize(blockEl, blockId) {
-    const canvasWidth = this.canvasEl.clientWidth || window.innerWidth;
-    // Stable viewport height (like width's clientWidth), not content height, so
-    // the sent hPct maps to the same absolute size on the paired device.
-    const canvasHeight = this.canvasEl.clientHeight || window.innerHeight;
-    const wPct = parseFloat(((blockEl.offsetWidth / canvasWidth) * 100).toFixed(2));
-    const hPct = parseFloat(((blockEl.offsetHeight / canvasHeight) * 100).toFixed(2));
-
+  settleBlock(blockId) {
     const stored = this.blocks.get(blockId);
-    let xPct;
-    let yPct;
-    if (stored) {
-      const resolved = this.resolveCollisionForElement(blockEl, blockId);
-      if (resolved) {
-        xPct = resolved.xPct;
-        yPct = resolved.yPct;
-      } else {
-        xPct = stored.xPct;
-        yPct = stored.yPct;
-      }
-      // Refresh the canvas-height bookkeeping (idempotent when not nudged).
-      this.applyBlockPosition(blockEl, xPct, yPct, wPct, hPct);
-      stored.wPct = wPct;
-      stored.hPct = hPct;
-      stored.xPct = xPct;
-      stored.yPct = yPct;
-      stored.homeXPct = xPct;
-      stored.homeYPct = yPct;
+    if (!stored || !stored.el) return null;
+    const r = resolveCollision(this.worldRectOf(stored), this.collectOtherRects(blockId));
+    if (r.status === 'nudged') {
+      stored.x = r.x;
+      stored.y = r.y;
+      this.applyBlockPosition(stored.el, { x: r.x, y: r.y });
     }
+    return r;
+  }
 
-    if (this.onPositionChangeCallback) {
-      this.onPositionChangeCallback(blockId, xPct, yPct, wPct, hPct);
-    }
+  emitPosition(blockId) {
+    const stored = this.blocks.get(blockId);
+    if (stored && this.onPositionChangeCallback) this.onPositionChangeCallback(blockId, this.blockGeometry(stored));
   }
 
   /**
    * Apply a synced position (and optional resized dimensions) from the paired
-   * device. On the smaller/mismatched canvas the incoming spot can overlap an
-   * existing local block, so nudge it to the nearest clear space for local
-   * display. We deliberately do NOT echo the nudged position back — the peer
-   * applies its own separation on its side, and echoing would chase an endless
-   * ping-pong.
+   * device. Both sides lay out in identical world px, so the sender's spot is
+   * used as-is: no local nudge, nothing echoed back.
    */
-  updateBlockPosition(blockId, xPct, yPct, wPct, hPct) {
+  updateBlockPosition(blockId, geo) {
     const stored = this.blocks.get(blockId);
-    if (stored && stored.el) {
-      // Remember the sender's coordinates as the block's home spot. The local
-      // collision nudge below only changes how it is displayed on this screen,
-      // so a later re-sync (refresh/reconnect) still hands back the original.
-      stored.homeXPct = xPct;
-      stored.homeYPct = yPct;
-      this.applyBlockPosition(stored.el, xPct, yPct, wPct, hPct);
+    if (!stored || !stored.el || !geo) return;
+    stored.x = geo.x;
+    stored.y = geo.y;
+    if (Number.isFinite(geo.w) && Number.isFinite(geo.h)) {
+      stored.w = geo.w;
+      stored.h = geo.h;
+    }
+    this.applyBlockPosition(stored.el, this.blockGeometry(stored));
+  }
 
-      const resolved = this.resolveCollisionForElement(stored.el, blockId);
-      if (resolved) {
-        xPct = resolved.xPct;
-        yPct = resolved.yPct;
-        this.applyBlockPosition(stored.el, xPct, yPct, wPct, hPct);
+  /* ─── Gesture Arbiter (Pointer Events) ───────────────────────────────── */
+
+  /**
+   * One arbiter on the surface owns every pointer. gestures.js decides what a
+   * press means; this layer classifies targets and carries out the intents.
+   * Capture is deferred until a pan crosses the threshold (or a header drag /
+   * resize starts), so taps on buttons, links and media controls stay native.
+   */
+  setupGestures() {
+    if (!this.canvasEl) return;
+    this.gesture = initialGestureState();
+    this.dragOp = null;
+    this.resizeOp = null;
+
+    const point = (e) => {
+      const r = this.canvasEl.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const feed = (ev, domEvent) => {
+      const { state, intents } = reduceGesture(this.gesture, ev);
+      this.gesture = state;
+      for (const intent of intents) this.runIntent(intent, domEvent);
+    };
+
+    this.canvasEl.addEventListener('pointerdown', (e) => {
+      const target = this.classifyTarget(e.target);
+      feed({ type: 'down', id: e.pointerId, ...point(e), t: e.timeStamp, pointerType: e.pointerType, button: e.button, target }, e);
+      // Keep the browser from starting a text selection / native drag when
+      // the press became a block drag, resize or space-pan.
+      if (this.gesture.mode === 'drag' || this.gesture.mode === 'resize' || this.gesture.mode === 'draw' || this.gesture.spacePan) e.preventDefault();
+    });
+    // Moves and ends are watched on window so a press released outside the
+    // surface (before capture) never leaves a pointer stuck in the arbiter.
+    window.addEventListener('pointermove', (e) => feed({ type: 'move', id: e.pointerId, ...point(e), t: e.timeStamp }, e));
+    window.addEventListener('pointerup', (e) => feed({ type: 'up', id: e.pointerId, ...point(e), t: e.timeStamp }, e));
+    window.addEventListener('pointercancel', (e) => feed({ type: 'cancel', id: e.pointerId }, e));
+
+    this.canvasEl.addEventListener('wheel', (e) => this.handleWheel(e), { passive: false });
+
+    // Space-pan: only while the app shell is up and focus is not somewhere
+    // that uses Space itself (text fields, buttons, links, media controls).
+    const spaceOwnedByFocus = () => {
+      const a = document.activeElement;
+      return !!(a && a !== document.body && a.closest?.('input, textarea, select, button, a, audio, video, [contenteditable=""], [contenteditable="true"]'));
+    };
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' || !this.appEl || this.appEl.classList.contains('hidden')) return;
+      feed({ type: 'focus', textFocus: spaceOwnedByFocus() });
+      feed({ type: 'key', key: ' ', down: true });
+      if (this.gesture.spaceDown) e.preventDefault(); // no page scroll
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === ' ') feed({ type: 'key', key: ' ', down: false });
+    });
+    window.addEventListener('blur', () => feed({ type: 'key', key: ' ', down: false }));
+  }
+
+  /** Map a pointerdown target to the arbiter's target kinds (gestures.js). */
+  classifyTarget(el) {
+    if (!el || !el.closest) return { kind: 'empty' };
+    if (el.closest('iframe')) return { kind: 'iframe' };
+    // Sketch pads draw through the arbiter's stroke intents (150 ms rule).
+    if (el.closest('.sketch-canvas')) return { kind: 'sketch' };
+    const block = el.closest('.canvas-block');
+    const blockId = block && block.id.startsWith('block-') ? block.id.slice(6) : null;
+    const registered = blockId && this.blocks.has(blockId);
+    if (registered && el.closest('.block-resize')) return { kind: 'resize', blockId };
+    if (el.closest('button, a, audio, video, input, select, label, summary, [role="button"], .block-actions-trigger')) return { kind: 'control' };
+    if (el.closest('textarea, [contenteditable=""], [contenteditable="true"]') || (block && block._editing)) return { kind: 'text' };
+    if (registered && el.closest('.block-header')) return { kind: 'header', blockId };
+    if (block) return { kind: 'body', blockId };
+    return { kind: 'empty' };
+  }
+
+  setGestureActive(on) {
+    this.gestureActive = on;
+    if (!this.worldEl) return;
+    // will-change only while moving (crisp text at rest); iframes stop eating
+    // pointer events so a gesture passing over an embed never gets stuck.
+    this.worldEl.classList.toggle('is-moving', on || !!this.camAnim);
+    this.worldEl.classList.toggle('gesture-active', on);
+  }
+
+  runIntent(intent, domEvent) {
+    switch (intent.type) {
+      case 'capture':
+        try { this.canvasEl.setPointerCapture(intent.id); } catch (_) { /* pointer already gone */ }
+        break;
+      case 'panStart':
+      case 'pinchStart':
+        this.setGestureActive(true);
+        break;
+      case 'pan':
+        this.setCamera(panBy(this.camera, intent.dx, intent.dy));
+        break;
+      case 'pinch':
+        this.setCamera(applyPinch(this.camera, intent));
+        break;
+      case 'panEnd':
+      case 'pinchEnd':
+        this.setGestureActive(false);
+        break;
+      case 'dragStart': this.startBlockDrag(intent.blockId); break;
+      case 'dragMove': this.moveBlockDrag(intent.dx, intent.dy); break;
+      case 'dragEnd': this.endBlockDrag(false); break;
+      case 'dragCancel': this.endBlockDrag(true); break;
+      case 'resizeStart': this.startBlockResize(intent.blockId); break;
+      case 'resizeMove': this.moveBlockResize(intent.dx, intent.dy); break;
+      case 'resizeEnd': this.endBlockResize(false); break;
+      case 'resizeCancel': this.endBlockResize(true); break;
+      case 'cursor':
+        this.canvasEl.classList.toggle('is-space-grab', intent.value === 'grab');
+        this.canvasEl.classList.toggle('is-space-grabbing', intent.value === 'grabbing');
+        break;
+      case 'strokeStart':
+        this.sketchPad = domEvent?.target?.closest?.('.drawing-block')?._sketch || null;
+        this.sketchPad?.start(domEvent);
+        break;
+      case 'strokeMove': this.sketchPad?.move(domEvent); break;
+      case 'strokeEnd': this.sketchPad?.end(); this.sketchPad = null; break;
+      case 'strokeCancel': this.sketchPad?.cancel(); this.sketchPad = null; break;
+      default:
+        // tap: the native click proceeds.
+        break;
+    }
+    if (domEvent && (intent.type === 'pan' || intent.type === 'pinch' || intent.type === 'dragMove' || intent.type === 'resizeMove' || intent.type === 'strokeMove')) {
+      domEvent.preventDefault?.();
+    }
+  }
+
+  /** Wheel: pan, ctrl/cmd zoom at the cursor, or leave a scrollable card alone. */
+  handleWheel(e) {
+    const intent = wheelIntent({
+      deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode,
+      ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey,
+      contentCanScroll: this.wheelCanScrollContent(e)
+    });
+    if (intent.type === 'native') return;
+    e.preventDefault(); // no page scroll / browser zoom over the surface
+    if (intent.type === 'zoom') {
+      const r = this.canvasEl.getBoundingClientRect();
+      this.setCamera(zoomAt(this.camera, { x: e.clientX - r.left, y: e.clientY - r.top }, intent.factor));
+    } else {
+      this.setCamera(panBy(this.camera, intent.dx, intent.dy));
+    }
+    this.setGestureActive(true);
+    clearTimeout(this.wheelIdleTimer);
+    this.wheelIdleTimer = setTimeout(() => this.setGestureActive(false), 160);
+  }
+
+  /** True when an element under the cursor inside a card can still scroll this way. */
+  wheelCanScrollContent(e) {
+    if (e.ctrlKey || e.metaKey) return false;
+    const horizontal = e.shiftKey && !e.deltaX;
+    const dx = horizontal ? e.deltaY : e.deltaX;
+    const dy = horizontal ? 0 : e.deltaY;
+    for (let el = e.target; el && el !== this.canvasEl && el.nodeType === 1; el = el.parentElement) {
+      if (!el.closest('.canvas-block')) break;
+      const cs = getComputedStyle(el);
+      const canY = /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      const canX = /(auto|scroll)/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+      if (canY && dy) {
+        if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+        if (dy < 0 && el.scrollTop > 0) return true;
       }
-
-      stored.xPct = xPct;
-      stored.yPct = yPct;
-      if (wPct !== undefined) {
-        stored.wPct = wPct;
-        stored.hPct = hPct;
+      if (canX && dx) {
+        if (dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+        if (dx < 0 && el.scrollLeft > 0) return true;
       }
     }
+    return false;
+  }
+
+  /* ─── Block Drag (arbiter intents) ───────────────────────────────────── */
+
+  startBlockDrag(blockId) {
+    const stored = this.blocks.get(blockId);
+    if (!stored || !stored.el) { this.dragOp = null; return; }
+    this.dragOp = { id: blockId, stored, startX: stored.x, startY: stored.y, lastLiveAt: 0, sentLive: false };
+    stored.el.classList.add('dragging');
+    this.setGestureActive(true);
+  }
+
+  moveBlockDrag(dx, dy) {
+    const op = this.dragOp;
+    if (!op) return;
+    // Pointer deltas are screen px; divide by zoom for world px.
+    const x = Math.round(op.startX + dx / this.camera.z);
+    const y = Math.round(op.startY + dy / this.camera.z);
+    op.stored.el.style.left = `${x}px`;
+    op.stored.el.style.top = `${y}px`;
+    op.x = x;
+    op.y = y;
+    // Stream the in-progress position to the peer, at most ~30 times a second.
+    const now = performance.now();
+    if (this.onLivePositionChangeCallback && now - op.lastLiveAt >= LIVE_SYNC_INTERVAL_MS) {
+      op.lastLiveAt = now;
+      op.sentLive = true;
+      this.onLivePositionChangeCallback(op.id, { x, y });
+    }
+  }
+
+  endBlockDrag(cancelled) {
+    const op = this.dragOp;
+    this.dragOp = null;
+    this.setGestureActive(false);
+    if (!op) return;
+    op.stored.el.classList.remove('dragging');
+    if (cancelled || op.x === undefined) {
+      // Back to where it started; tell the peer if it saw it moving.
+      this.applyBlockPosition(op.stored.el, { x: op.startX, y: op.startY });
+      if (op.sentLive) this.emitPosition(op.id);
+      return;
+    }
+    op.stored.x = op.x;
+    op.stored.y = op.y;
+    // Acting device only: a drop that buries this block under another is
+    // nudged to the nearest clear spot, and that result is what syncs.
+    this.settleBlock(op.id);
+    this.emitPosition(op.id);
+  }
+
+  /* ─── Block Resize (arbiter intents) ─────────────────────────────────── */
+
+  startBlockResize(blockId) {
+    const stored = this.blocks.get(blockId);
+    if (!stored || !stored.el) { this.resizeOp = null; return; }
+    const el = stored.el;
+    this.resizeOp = {
+      id: blockId, stored,
+      startW: el.offsetWidth, startH: el.offsetHeight,
+      wasResized: el.classList.contains('resized'),
+      prevW: el.style.width, prevH: el.style.height,
+      moved: false
+    };
+    el.classList.add('resized');                     // clip content to the box
+    el.style.width = `${this.resizeOp.startW}px`;    // freeze to px so growth
+    el.style.height = `${this.resizeOp.startH}px`;   // doesn't reflow the block
+    this.setGestureActive(true);
+  }
+
+  moveBlockResize(dx, dy) {
+    const op = this.resizeOp;
+    if (!op) return;
+    const { w, h } = clampResize(op.startW + dx / this.camera.z, op.startH + dy / this.camera.z);
+    op.stored.el.style.width = `${w}px`;
+    op.stored.el.style.height = `${h}px`;
+    op.moved = true;
+  }
+
+  endBlockResize(cancelled) {
+    const op = this.resizeOp;
+    this.resizeOp = null;
+    this.setGestureActive(false);
+    if (!op) return;
+    const el = op.stored.el;
+    if (cancelled || !op.moved) {
+      el.style.width = op.prevW;
+      el.style.height = op.prevH;
+      if (!op.wasResized) el.classList.remove('resized');
+      return;
+    }
+    const { w, h } = clampResize(el.offsetWidth, el.offsetHeight);
+    op.stored.w = w;
+    op.stored.h = h;
+    // Growing in place can bury a neighbour: settle, then sync position + size.
+    this.settleBlock(op.id);
+    this.emitPosition(op.id);
   }
 
   /* ─── Spawn Editable Text Block ───────────────────────────────────────── */
@@ -1036,26 +1366,26 @@ export class UIManager {
           <span class="block-tag">new note</span>
         </div>
       </div>
-      <textarea class="input-textarea" placeholder="Type or paste here..." autofocus></textarea>
+      <textarea class="input-textarea" placeholder="Type or paste here..."></textarea>
       <div class="block-actions">
         <span class="text-input-hint mono">Ctrl+Enter to send</span>
         <button class="btn btn-primary btn-sm send-text-action">Send</button>
       </div>
     `;
 
-    this.canvasEl.appendChild(block);
-    this.applyBlockPosition(block, pos.xPct, pos.yPct);
+    this.worldEl.appendChild(block);
+    this.applyBlockPosition(block, pos);
 
     const textarea = block.querySelector('.input-textarea');
     const sendBtn = block.querySelector('.send-text-action');
 
-    requestAnimationFrame(() => textarea.focus());
+    requestAnimationFrame(() => textarea.focus({ preventScroll: true }));
 
     const handleSend = () => {
       const content = textarea.value.trim();
       if (!content) return;
       block.remove();
-      onSend(content, pos.xPct, pos.yPct);
+      onSend(content, pos);
     };
 
     sendBtn.addEventListener('click', handleSend);
@@ -1069,14 +1399,17 @@ export class UIManager {
 
   /* ─── Read-Only Text/Link Block ───────────────────────────────────────── */
 
-  addTextCard(item) {
+  /**
+   * `opts.local`: this device created the block, so it owns the collision
+   * re-check once a link preview has grown it (spec Q4).
+   */
+  addTextCard(item, opts = {}) {
     // Idempotent: a block that already exists (e.g. re-sent during reconnect
     // sync) is updated in place rather than duplicated.
     if (this.blocks.has(item.id)) {
       if (typeof item.content === 'string') this.applyContentUpdate(item.id, item.content);
-      if (item.xPct !== undefined && item.yPct !== undefined) {
-        this.updateBlockPosition(item.id, item.xPct, item.yPct, item.wPct, item.hPct);
-      }
+      const geo = sanitizeGeometry(item);
+      if (geo) this.updateBlockPosition(item.id, geo);
       return;
     }
     this.hideEmptyState();
@@ -1138,18 +1471,14 @@ export class UIManager {
       }
     });
 
-    const pos = {
-      xPct: item.xPct !== undefined ? item.xPct : this.getDefaultPosition().xPct,
-      yPct: item.yPct !== undefined ? item.yPct : this.getDefaultPosition().yPct,
-      wPct: item.wPct,   // resized dimensions may arrive from the paired device
-      hPct: item.hPct
-    };
+    // World x/y (+ resized w/h) from the packet, else spawn at the viewport centre.
+    const geo = sanitizeGeometry(item) || this.getDefaultPosition();
 
-    this.canvasEl.appendChild(block);
-    this.applyBlockPosition(block, pos.xPct, pos.yPct, pos.wPct, pos.hPct);
-    this.blocks.set(item.id, { el: block, xPct: pos.xPct, yPct: pos.yPct, wPct: pos.wPct, hPct: pos.hPct, homeXPct: pos.xPct, homeYPct: pos.yPct });
-    this.setupDrag(block, item.id);
-    this.setupResize(block, item.id);
+    this.worldEl.appendChild(block);
+    this.applyBlockPosition(block, geo);
+    this.blocks.set(item.id, { el: block, x: geo.x, y: geo.y, w: geo.w, h: geo.h });
+    block._local = !!opts.local;
+    this.onBlockArrived(item.id, !!opts.local);
 
     // Progressive link-preview enhancement: never blocks block creation and
     // silently falls back to the plain link if the preview can't load.
@@ -1216,17 +1545,16 @@ export class UIManager {
       }
     });
 
-    textarea.focus();
+    // preventScroll: the surface must never scroll (that would offset every
+    // block). Bringing the card into view is a camera move (spec step 5).
+    textarea.focus({ preventScroll: true });
 
-    // Scroll only if the block is not already fully visible, so editing a
-    // block the user is looking at never jumps the page.
-    requestAnimationFrame(() => {
-      const r = block.getBoundingClientRect();
-      const vh = window.innerHeight || document.documentElement.clientHeight;
-      const vw = window.innerWidth || document.documentElement.clientWidth;
-      const fullyVisible = r.top >= 0 && r.left >= 0 && r.bottom <= vh && r.right <= vw;
-      if (!fullyVisible) block.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-    });
+    // Below 100% the text is too small to edit (and iOS would zoom the page on
+    // focus): ease to 100% with the card centred (spec Q12).
+    const stored = this.blocks.get(blockId);
+    if (stored && stored.el && this.camera.z < 1) {
+      this.animateCameraTo(centerOnRect(this.worldRectOf(stored), this.viewportSize(), 1));
+    }
   }
 
   commitEdit(block, blockId) {
@@ -1415,19 +1743,12 @@ export class UIManager {
     //
     // blockId is the item id, which this.blocks is keyed by for every block type
     // (text, link, file, voice), so it doubles as the collision exclude key too.
+    // Only the device that created the block re-checks (spec Q4): the peer
+    // gets the nudged spot as a normal position_update and never nudges.
     const runCollisionRecheck = () => {
-      const stored = this.blocks.get(blockId);
-      if (!stored) return;
-      const resolved = this.resolveCollisionForElement(block, blockId);
-      if (resolved) {
-        stored.xPct = resolved.xPct;
-        stored.yPct = resolved.yPct;
-        this.applyBlockPosition(block, resolved.xPct, resolved.yPct, stored.wPct, stored.hPct);
-        if (this.onPositionChangeCallback) {
-          // Sync the block's home spot, not this screen's nudged display spot.
-          this.onPositionChangeCallback(blockId, stored.homeXPct ?? resolved.xPct, stored.homeYPct ?? resolved.yPct, stored.wPct, stored.hPct);
-        }
-      }
+      if (!block._local) return;
+      const r = this.settleBlock(blockId);
+      if (r && r.status === 'nudged') this.emitPosition(blockId);
     };
     setTimeout(runCollisionRecheck, 0);
   }
@@ -1450,10 +1771,7 @@ export class UIManager {
     block.className = 'canvas-block';
     block.id = `block-${item.id}`;
 
-    const pos = {
-      xPct: item.xPct !== undefined ? item.xPct : this.getDefaultPosition().xPct,
-      yPct: item.yPct !== undefined ? item.yPct : this.getDefaultPosition().yPct
-    };
+    const pos = sanitizeGeometry(item) || this.getDefaultPosition();
 
     block.innerHTML = `
       <div class="block-header">
@@ -1478,10 +1796,10 @@ export class UIManager {
       <span id="progress-text-${item.id}" class="progress-text">Receiving 0%</span>
     `;
 
-    this.canvasEl.appendChild(block);
-    this.applyBlockPosition(block, pos.xPct, pos.yPct);
-    this.blocks.set(item.id, { el: block, xPct: pos.xPct, yPct: pos.yPct, homeXPct: pos.xPct, homeYPct: pos.yPct });
-    this.setupDrag(block, item.id);
+    this.worldEl.appendChild(block);
+    this.applyBlockPosition(block, pos);
+    this.blocks.set(item.id, { el: block, x: pos.x, y: pos.y });
+    this.onBlockArrived(item.id, false, { file: true }); // a file start card only ever comes from the peer
   }
 
   updateFileProgress(fileId, percent) {
@@ -1491,21 +1809,22 @@ export class UIManager {
     if (textEl) textEl.textContent = `${percent}%`;
   }
 
-  addFileCompleteCard(item) {
+  addFileCompleteCard(item, opts = {}) {
     let block = document.getElementById(`block-${item.id}`);
-    const pos = {
-      xPct: item.xPct !== undefined ? item.xPct : this.getDefaultPosition().xPct,
-      yPct: item.yPct !== undefined ? item.yPct : this.getDefaultPosition().yPct
-    };
+    // Re-arm after the content renders, so the settled rect is measured.
+    requestAnimationFrame(() => this.onFileArrived(item.id));
 
     if (!block) {
       this.hideEmptyState();
+      const pos = sanitizeGeometry(item) || this.getDefaultPosition();
       block = document.createElement('div');
       block.className = 'canvas-block';
       block.id = `block-${item.id}`;
-      this.canvasEl.appendChild(block);
-      this.applyBlockPosition(block, pos.xPct, pos.yPct);
-      this.blocks.set(item.id, { el: block, xPct: pos.xPct, yPct: pos.yPct, homeXPct: pos.xPct, homeYPct: pos.yPct });
+      this.worldEl.appendChild(block);
+      this.applyBlockPosition(block, pos);
+      this.blocks.set(item.id, { el: block, x: pos.x, y: pos.y });
+      block._local = !!opts.local;
+      this.onBlockArrived(item.id, !!opts.local);
     }
 
     // ── Detect media type from MIME or extension ─────────────────────
@@ -1632,15 +1951,8 @@ export class UIManager {
       }
     }
 
-    // innerHTML (re)assignment swapped in a fresh .block-header, destroying any
-    // drag listeners attached to the previous render (progress → complete) and
-    // leaving a brand-new block with no header wired at all. Attach drag exactly
-    // once per rendered header — never twice on the same element.
-    const headerEl = block.querySelector('.block-header');
-    if (headerEl && block._dragHeader !== headerEl) {
-      this.setupDrag(block, item.id);
-      block._dragHeader = headerEl;
-    }
+    // Dragging needs no per-header wiring: the surface's gesture arbiter
+    // handles every block header, including freshly re-rendered ones.
 
     block.querySelector(`#dl-${item.id}`).addEventListener('click', () => {
       FileManager.downloadBlob(item.blob, item.name);
@@ -1678,8 +1990,8 @@ export class UIManager {
       </div>
     `;
 
-    this.canvasEl.appendChild(block);
-    this.applyBlockPosition(block, pos.xPct, pos.yPct);
+    this.worldEl.appendChild(block);
+    this.applyBlockPosition(block, pos);
 
     const recBtn = block.querySelector('.rec-toggle');
     const timerEl = block.querySelector('.rec-timer');
@@ -1720,7 +2032,7 @@ export class UIManager {
     sendBtn.addEventListener('click', () => {
       if (!pendingAudio) return;
       block.remove();
-      onSendVoice(pendingAudio, pos.xPct, pos.yPct);
+      onSendVoice(pendingAudio, pos);
     });
 
     cancelBtn.addEventListener('click', () => {
@@ -1733,7 +2045,7 @@ export class UIManager {
 
   /**
    * A lightweight sketch pad: draw → Send. The result is exported as a PNG and
-   * handed to onSend(blob, xPct, yPct), which sends it like any image file, so
+   * handed to onSend(blob, { x, y }), which sends it like any image file, so
    * it reuses the existing preview, viewer, download, drag and sync paths.
    * Paper is always light so a sketch reads the same on both devices whatever
    * their theme.
@@ -1754,7 +2066,7 @@ export class UIManager {
 
     const block = document.createElement('div');
     block.className = 'canvas-block drawing-block';
-    const pos = this.getDefaultPosition();
+    let pos = null; // set once the card is in the DOM and measurable
 
     const swatches = COLORS.map((c, i) => `
       <button type="button" class="sketch-swatch${i === 0 ? ' active' : ''}" data-color="${c.value}"
@@ -1798,13 +2110,11 @@ export class UIManager {
       </div>
     `;
 
-    this.canvasEl.appendChild(block);
-    this.applyBlockPosition(block, pos.xPct, pos.yPct);
-    // Bring the new sketch card on screen so blocks above it can't leave it
-    // stranded off-screen (the canvas grows to fit it first).
-    requestAnimationFrame(() => {
-      block.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-    });
+    // Spawned centred in the current view (getDefaultPosition) on its real,
+    // measured size: on a phone CSS caps it below SKETCH_CARD_WIDTH.
+    this.worldEl.appendChild(block);
+    pos = this.getDefaultPosition(block.offsetWidth || SKETCH_CARD_WIDTH, block.offsetHeight || SKETCH_CARD_HEIGHT);
+    this.applyBlockPosition(block, pos);
 
     const canvas = block.querySelector('.sketch-canvas');
     const ctx = canvas.getContext('2d');
@@ -1875,10 +2185,11 @@ export class UIManager {
     };
 
     const resizeCanvas = () => {
-      const rect = canvas.getBoundingClientRect();
-      if (!rect.width) return;
-      cssW = rect.width;
-      cssH = rect.height;
+      // Layout size, not getBoundingClientRect: the rect is scaled by the
+      // camera zoom, but strokes are stored in the pad's own CSS px.
+      if (!canvas.offsetWidth) return;
+      cssW = canvas.offsetWidth;
+      cssH = canvas.offsetHeight;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
@@ -1893,44 +2204,52 @@ export class UIManager {
     };
 
     const pointFrom = (e) => {
+      // The rect is the on-screen (zoom-scaled) box: divide by the camera zoom
+      // to get the pad's own CSS px (spec §5.4).
       const rect = canvas.getBoundingClientRect();
+      const z = this.camera.z || 1;
       // Pen pressure varies width; mouse/touch report 0.5 (or 0) — use 1x.
       const pressure = e.pointerType === 'pen' && e.pressure > 0 ? 0.4 + e.pressure * 1.2 : 1;
       const width = (erasing ? size * 3 : size) * pressure;
-      return [e.clientX - rect.left, e.clientY - rect.top, width];
+      return [(e.clientX - rect.left) / z, (e.clientY - rect.top) / z, width];
     };
-
-    canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
-      e.preventDefault();
-      if (!cssW) resizeCanvas();
-      canvas.setPointerCapture(e.pointerId);
-      current = { color: erasing ? PAPER : color, size, points: [pointFrom(e)] };
-      strokes.push(current);
-      drawSegment(ctx, current, 0);
-      updateButtons();
-    });
-
-    canvas.addEventListener('pointermove', (e) => {
-      if (!current) return;
-      e.preventDefault();
-      // Coalesced events recover the samples the browser merged between
-      // frames, so fast strokes stay smooth instead of turning into polygons.
-      const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
-      for (const ev of events.length ? events : [e]) {
-        current.points.push(pointFrom(ev));
-        drawSegment(ctx, current, current.points.length - 1);
-      }
-    });
 
     const endStroke = () => {
       if (!current) return;
       current = null;
       redraw(); // repaint with the stroke's tail closed
     };
-    canvas.addEventListener('pointerup', endStroke);
-    canvas.addEventListener('pointercancel', endStroke);
-    canvas.addEventListener('lostpointercapture', endStroke);
+
+    // Driven by the surface arbiter's stroke intents (runIntent), which also
+    // applies the 150 ms second-finger rule: a cancel removes the stroke.
+    block._sketch = {
+      start: (e) => {
+        if (!cssW) resizeCanvas();
+        current = { color: erasing ? PAPER : color, size, points: [pointFrom(e)] };
+        strokes.push(current);
+        drawSegment(ctx, current, 0);
+        updateButtons();
+      },
+      move: (e) => {
+        if (!current) return;
+        // Coalesced events recover the samples the browser merged between
+        // frames, so fast strokes stay smooth instead of turning into polygons.
+        const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+        for (const ev of events.length ? events : [e]) {
+          current.points.push(pointFrom(ev));
+          drawSegment(ctx, current, current.points.length - 1);
+        }
+      },
+      end: endStroke,
+      cancel: () => {
+        if (!current) return;
+        const i = strokes.indexOf(current);
+        if (i >= 0) strokes.splice(i, 1);
+        current = null;
+        redraw();
+        updateButtons();
+      }
+    };
 
     block.querySelectorAll('.sketch-swatch').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2016,7 +2335,7 @@ export class UIManager {
           return;
         }
         close();
-        onSend(blob, pos.xPct, pos.yPct);
+        onSend(blob, pos);
       }, 'image/png');
     });
 
@@ -2027,25 +2346,24 @@ export class UIManager {
 
   /* ─── Voice Note Playback Block ───────────────────────────────────────── */
 
-  addVoiceNoteCard(item) {
+  addVoiceNoteCard(item, opts = {}) {
     this.hideEmptyState();
+    requestAnimationFrame(() => this.onFileArrived(item.id));
 
     // If a progress block already exists (from addFileStartCard on the
     // receiving side), reuse it instead of creating a duplicate.
     let block = document.getElementById(`block-${item.id}`);
-    const pos = {
-      xPct: item.xPct !== undefined ? item.xPct : this.getDefaultPosition().xPct,
-      yPct: item.yPct !== undefined ? item.yPct : this.getDefaultPosition().yPct
-    };
 
     if (!block) {
+      const pos = sanitizeGeometry(item) || this.getDefaultPosition();
       block = document.createElement('div');
       block.className = 'canvas-block';
       block.id = `block-${item.id}`;
-      this.canvasEl.appendChild(block);
-      this.applyBlockPosition(block, pos.xPct, pos.yPct);
-      this.blocks.set(item.id, { el: block, xPct: pos.xPct, yPct: pos.yPct, homeXPct: pos.xPct, homeYPct: pos.yPct });
-      this.setupDrag(block, item.id);
+      this.worldEl.appendChild(block);
+      this.applyBlockPosition(block, pos);
+      this.blocks.set(item.id, { el: block, x: pos.x, y: pos.y });
+      block._local = !!opts.local;
+      this.onBlockArrived(item.id, !!opts.local);
     }
 
     block.innerHTML = `
@@ -2073,21 +2391,8 @@ export class UIManager {
       this.showToast('Voice note saved', 'success');
     });
 
-    // Update stored position (innerHTML replacement may have changed it)
-    const stored = this.blocks.get(item.id);
-    if (stored) {
-      stored.xPct = pos.xPct;
-      stored.yPct = pos.yPct;
-    }
-
-    // innerHTML replacement destroyed the previous .block-header and its drag
-    // listeners.  Attach drag to the new header, guarded so repeated calls
-    // (e.g. addFileStartCard → addVoiceNoteCard) never double-register.
-    const headerEl = block.querySelector('.block-header');
-    if (headerEl && block._dragHeader !== headerEl) {
-      this.setupDrag(block, item.id);
-      block._dragHeader = headerEl;
-    }
+    // The block keeps the position it was created with (the progress card's
+    // spot on the receiving side); the arbiter drags the new header as is.
 
     this.installBlockActions(block, item.id);
   }
@@ -2278,10 +2583,9 @@ export class UIManager {
     this.teardownBlockMenu(blockId);
     document.getElementById(`block-${blockId}`)?.remove();
     this.blocks.delete(blockId);
-    if (this.blocks.size === 0 && this.emptyStateEl) {
-      this.emptyStateEl.classList.remove('hidden');
-      this.canvasEl.appendChild(this.emptyStateEl);
-    }
+    this.renderEdgeChips();
+    // The empty state lives outside #world, pinned to the viewport.
+    if (this.blocks.size === 0 && this.emptyStateEl) this.emptyStateEl.classList.remove('hidden');
   }
 
   /* ─── Clear Canvas ────────────────────────────────────────────────────── */
@@ -2292,14 +2596,23 @@ export class UIManager {
       m.remove();
     });
     this.blocks.clear();
-    if (this.canvasEl) {
-      this.canvasEl.innerHTML = '';
-      this.canvasEl.style.minHeight = 'calc(100dvh - 64px)';
-      if (this.emptyStateEl) {
-        this.emptyStateEl.classList.remove('hidden');
-        this.canvasEl.appendChild(this.emptyStateEl);
-      }
-    }
+    this.dragOp = null;
+    this.resizeOp = null;
+    this.sketchPad = null;
+    this.setGestureActive(false);
+    // Back to the empty framing; the next restore burst may auto-fit again (Q21).
+    this.cancelCameraAnim();
+    clearTimeout(this.restoreTimer);
+    this.restoring = false;
+    this.restoredCount = 0;
+    this.restoreFiles.clear();
+    this.autoFitDone = false;
+    this.cameraTouched = false;
+    this.peerEvents = [];
+    this.camera = homeCamera();
+    this.applyCamera();
+    if (this.worldEl) this.worldEl.innerHTML = '';
+    if (this.emptyStateEl) this.emptyStateEl.classList.remove('hidden');
     this.showToast('Canvas wiped', 'info');
   }
 }

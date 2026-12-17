@@ -23,7 +23,7 @@ Device B (phone) -------------
   - `src/js/webrtc.js` — `WebRTCManager` class; wraps `RTCPeerConnection`/`RTCDataChannel`; handles offer/answer creation, trickle ICE, relay-delivered TURN servers and ICE restart on `failed`/`disconnected`, the message-type switch for all data channel traffic, and the binary file-transfer protocol (self-describing ~64 KB frames, `bufferedamountlow` backpressure).
   - `src/js/sessionSync.js` — pure reconnect-sync planning (`sync_hello` id/tombstone exchange); `app.js` keeps the in-memory item registry it works from.
   - `src/js/fileManager.js`, `voiceRecorder.js`, `qrScanner.js` — supporting utilities.
-- **Routing:** Vercel serves `index.html` for all routes via `vercel.json` SPA rewrites. Sub-pages are sections within `index.html` shown/hidden via CSS. Canvas session uses `pushState` for history (browser Back returns to landing).
+- **Routing:** Vite multi-page app. `src/index.html` is the landing page + canvas app shell; `privacy.html`, `help.html` and `changelog.html` are standalone static pages (shared `css/site.css` + a tiny `js/site.js` for the theme toggle; no WebRTC/pdf.js). Vercel `cleanUrls` serves them at `/privacy`, `/help`, `/changelog`; `/about` and `/how-it-works` redirect to `/` and `/#how-it-works`. `/#start` auto-starts a session (used by the CTA on the static pages). Canvas session uses `pushState` for history (browser Back returns to landing).
 - **Build:** `npm run build` (Vite), output to `dist/`. PDF.js is lazy-loaded as separate async chunks.
 
 ### Signaling server (Cloudflare Workers, your own domain or workers.dev host)

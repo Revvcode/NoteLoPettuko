@@ -77,8 +77,9 @@
 }
 
 .landing-hero-graphic {
-  flex-shrink: 0;
-  width: min(54%, 560px);
+  flex: 0 1 600px;
+  min-width: 0;
+  max-width: 600px;
 }
 
 .landing-hero-svg {
@@ -114,6 +115,383 @@
 
 .landing-feature-body {
   min-width: 0;
+}
+
+/* ─── Hero devices: paired laptop + phone playing one synced session ─── */
+.hero-devices {
+  /* Frame palette (light); dark overrides below. Screens stay dark: the clips are. */
+  --dev-shell: #E7E7EA;
+  --dev-shell-edge: #D2D2D7;
+  --dev-shell-hi: rgba(255, 255, 255, 0.9);
+  --dev-base-top: #EDEDF0;
+  --dev-base-bottom: #C9C9D0;
+  --dev-bezel: #0B0B0D;
+  --dev-shadow: 0 24px 48px -18px rgba(24, 24, 32, 0.28), 0 6px 14px -6px rgba(24, 24, 32, 0.16);
+  --dev-link: rgba(54, 84, 255, 0.4);
+  position: relative;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+[data-theme="dark"] .hero-devices {
+  --dev-shell: #232327;
+  --dev-shell-edge: #34343A;
+  --dev-shell-hi: rgba(255, 255, 255, 0.07);
+  --dev-base-top: #3A3A41;
+  --dev-base-bottom: #1F1F23;
+  --dev-bezel: #050506;
+  --dev-shadow: 0 28px 56px -20px rgba(0, 0, 0, 0.75), 0 6px 14px -6px rgba(0, 0, 0, 0.5);
+  --dev-link: rgba(110, 132, 255, 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .hero-devices {
+    --dev-shell: #232327;
+    --dev-shell-edge: #34343A;
+    --dev-shell-hi: rgba(255, 255, 255, 0.07);
+    --dev-base-top: #3A3A41;
+    --dev-base-bottom: #1F1F23;
+    --dev-bezel: #050506;
+    --dev-shadow: 0 28px 56px -20px rgba(0, 0, 0, 0.75), 0 6px 14px -6px rgba(0, 0, 0, 0.5);
+    --dev-link: rgba(110, 132, 255, 0.55);
+  }
+}
+
+.device-screen {
+  position: relative;
+  overflow: hidden;
+  background: #121214;
+}
+
+.device-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #121214;
+  pointer-events: none;
+}
+
+/* Laptop */
+.device-laptop {
+  flex: 0 0 73%;
+  min-width: 0;
+}
+
+.device-laptop-lid {
+  position: relative;
+  margin: 0 5.5%;
+  padding: 14px 10px 10px;
+  border-radius: 14px 14px 4px 4px;
+  background: var(--dev-bezel);
+  box-shadow: 0 0 0 1px var(--dev-shell-edge), inset 0 0 0 1px var(--dev-shell-hi), var(--dev-shadow);
+}
+
+.device-laptop-cam {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: #26262B;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.device-laptop-screen {
+  aspect-ratio: 760 / 476;
+  border-radius: 3px;
+}
+
+.device-laptop-base {
+  position: relative;
+  height: 0;
+  padding-bottom: 3.4%;
+  border-radius: 2px 2px 12px 12px / 2px 2px 60% 60%;
+  background: linear-gradient(var(--dev-base-top), var(--dev-base-bottom));
+  box-shadow: 0 0 0 1px var(--dev-shell-edge), 0 10px 18px -10px rgba(0, 0, 0, 0.35);
+}
+
+.device-laptop-base::before {
+  /* finger notch */
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 14%;
+  height: 38%;
+  transform: translateX(-50%);
+  border-radius: 0 0 8px 8px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+/* Phone */
+.device-phone {
+  position: relative;
+  flex: 0 0 20%;
+  min-width: 0;
+  padding: 15px 6px 11px;
+  border-radius: 20px;
+  background: var(--dev-bezel);
+  box-shadow: 0 0 0 1px var(--dev-shell-edge), inset 0 0 0 1px var(--dev-shell-hi), 0 0 0 3px var(--dev-shell), 0 0 0 4px var(--dev-shell-edge), var(--dev-shadow);
+}
+
+.device-phone-notch {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  z-index: 1;
+  width: 24%;
+  height: 5px;
+  transform: translateX(-50%);
+  border-radius: 99px;
+  background: #050506;
+}
+
+.device-phone-screen {
+  aspect-ratio: 1 / 2;
+  border-radius: 14px;
+}
+
+/* P2P link between the two: dashed line with a glowing dot that shuttles phone <-> laptop */
+.device-link {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: center;
+  height: 22px;
+  margin: 0 -2px;
+  min-width: 18px;
+}
+
+.device-link-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: repeating-linear-gradient(90deg, var(--dev-link) 0 6px, transparent 6px 12px);
+  background-size: 12px 2px;
+}
+
+.device-link-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin: -4.5px 0 0 -4.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg-surface), 0 0 6px 1px var(--dev-link);
+  /* left: 50% is the resting spot (before the animation starts); the shuttle runs end to end and back */
+  animation: deviceLinkShuttle 2.2s ease-in-out infinite alternate, deviceLinkGlow 1.1s ease-in-out infinite;
+}
+
+.device-link-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--dev-link);
+  animation: syncPing 2.5s ease-out infinite;
+}
+
+@keyframes deviceLinkShuttle {
+  from { left: 0; }
+  to { left: 100%; }
+}
+
+@keyframes deviceLinkGlow {
+  0%, 100% { box-shadow: 0 0 0 3px var(--bg-surface), 0 0 6px 1px var(--dev-link); }
+  50% { box-shadow: 0 0 0 3px var(--bg-surface), 0 0 14px 4px var(--accent); }
+}
+
+/* The hero is a muted product demo, so it keeps moving under OS reduced-motion
+   (Windows "Animation effects" off sets it for many people). Reduced motion only
+   drops the ping ring; the corner toggle stops everything. */
+@media (prefers-reduced-motion: reduce) {
+  .device-link-ring {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.hero-showcase.is-paused .device-link-dot,
+.hero-showcase.is-paused .device-link-ring {
+  animation-play-state: paused;
+}
+
+/* Play/pause for the hero demo: quiet until the showcase is hovered or focused */
+.hero-showcase {
+  position: relative;
+}
+
+.hero-demo-toggle {
+  /* sits on the phone's top-right corner, clear of the clip itself */
+  position: absolute;
+  top: -11px;
+  right: -11px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 50%;
+  background: rgba(18, 18, 22, 0.62);
+  color: #F4F4F6;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 160ms ease, background-color 160ms ease;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.hero-showcase:hover .hero-demo-toggle,
+.hero-demo-toggle:focus-visible,
+.hero-showcase.is-paused .hero-demo-toggle {
+  opacity: 1;
+}
+
+.hero-demo-toggle:hover {
+  background: rgba(18, 18, 22, 0.85);
+}
+
+.hero-demo-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* No hover on touch screens: keep it faintly visible so it can be found */
+@media (hover: none) {
+  .hero-demo-toggle {
+    opacity: 0.55;
+  }
+}
+
+.hero-demo-icon-play,
+.hero-showcase.is-paused .hero-demo-icon-pause {
+  display: none;
+}
+
+.hero-showcase.is-paused .hero-demo-icon-play {
+  display: block;
+}
+
+/* ─── Self-host in one prompt ───────────────────────────────── */
+.landing-agents {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px 24px 88px;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 48px;
+  align-items: center;
+}
+
+.landing-agents-intro h2 {
+  font-weight: 600;
+  font-size: 32px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 0 0 12px;
+}
+
+.landing-agents-intro p {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  margin: 0 0 24px;
+  max-width: 440px;
+}
+
+.agent-marks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: var(--bg-white);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.agent-mark svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.agent-prompt {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-white);
+  box-shadow: var(--shadow-glass);
+  overflow: hidden;
+}
+
+.agent-prompt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.agent-copy-btn {
+  min-width: 112px;
+}
+
+.agent-copy-btn.is-copied {
+  background: var(--status-green);
+  color: #0A0A0B;
+}
+
+.agent-prompt-body {
+  margin: 0;
+  padding: 16px;
+  max-height: 340px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ─── Footer ────────────────────────────────────────────────── */
@@ -315,15 +693,18 @@
   color: var(--text-muted);
 }
 
-/* ═══ Canvas Surface (Freeform Positioned Container) ══════════ */
+/* ═══ Canvas Surface (pan/zoom viewport over the #world layer) ══ */
+/* No native scrolling: the camera moves #world instead. touch-action and
+   overscroll-behavior stop browser panning, pinch-zoom, pull-to-refresh and
+   rubber-banding from starting on the surface (the arbiter owns them). */
 .canvas-surface {
   flex: 1;
   position: relative;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
   min-height: calc(100dvh - 64px);
   width: 100%;
-  padding-bottom: calc(120px + env(safe-area-inset-bottom, 0px));
 }
 
 .canvas-empty-state {
@@ -504,9 +885,14 @@
   }
 
   .landing-hero-graphic {
+    flex: none;
     width: 100%;
-    max-width: 380px;
+    max-width: 560px;
     align-self: center;
+  }
+
+  .landing-hero-graphic:has(.landing-hero-svg) {
+    max-width: 380px;
   }
 
   .landing-features {
@@ -517,6 +903,16 @@
 
   .landing-feature-divider {
     display: none;
+  }
+
+  .landing-agents {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 16px 16px 64px;
+  }
+
+  .landing-agents-intro h2 {
+    font-size: 26px;
   }
 
   .landing-header-inner {
@@ -536,6 +932,26 @@
 
   .landing-hero {
     padding-bottom: 40px;
+  }
+
+  .device-laptop-lid {
+    padding: 8px 6px 6px;
+    border-radius: 9px 9px 3px 3px;
+  }
+
+  .device-phone {
+    padding: 9px 4px 7px;
+    border-radius: 13px;
+    box-shadow: 0 0 0 1px var(--dev-shell-edge), inset 0 0 0 1px var(--dev-shell-hi), 0 0 0 2px var(--dev-shell), 0 0 0 3px var(--dev-shell-edge), var(--dev-shadow);
+  }
+
+  .device-phone-screen {
+    border-radius: 8px;
+  }
+
+  .device-phone-notch {
+    top: 3px;
+    height: 3px;
   }
 
   .top-bar {

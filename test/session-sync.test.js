@@ -6,6 +6,7 @@
  */
 import assert from 'assert';
 import { buildHello, planSync, peerIsNewer, MAX_SYNC_IDS } from '../src/js/sessionSync.js';
+import { geometryFields, sanitizeGeometry } from '../src/js/geometry.js';
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -73,6 +74,20 @@ test('hello carries protocolVersion and a newer peer is detected', () => {
   assert.strictEqual('protocolVersion' in buildHello([], []), false);
   assert.strictEqual(peerIsNewer(buildHello([], []), 2), false);
   assert.strictEqual(peerIsNewer({ protocolVersion: '9' }, 2), false);
+});
+
+test('a v2 %-only packet and a v3 packet for the same block resolve to the same world spot', () => {
+  // What a v3 sender writes for a re-sent block, and what a v2 receiver of
+  // that same packet would have read (the % fields alone).
+  for (const geo of [{ x: 480, y: 330 }, { x: -1234, y: 5678, w: 400, h: 220 }, { x: 17, y: 911 }]) {
+    const v3 = { type: 'text', id: 'a', content: 'hi', ...geometryFields(geo) };
+    const { x, y, w, h, ...v2 } = v3;
+    const fromV3 = sanitizeGeometry(v3);
+    const fromV2 = sanitizeGeometry(v2);
+    assert.strictEqual(fromV3.source, 'world');
+    assert.strictEqual(fromV2.source, 'legacy');
+    assert.deepStrictEqual({ ...fromV2, source: 'world' }, fromV3);
+  }
 });
 
 let passed = 0; let failed = 0;

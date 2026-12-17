@@ -11,15 +11,24 @@ Deploy the Worker before the frontend. A Worker deploy drops all live rooms and 
 
 ## 2. Frontend
 1. Import the repo into Vercel (or any host that can build Vite and run Node functions from `api/`).
-2. Environment variables:
-   - `VITE_SIGNALING_HOST`: the Worker host from step 1 (no `https://`). Required: the production build fails without it.
-   - `TURN_KEY_ID`, `TURN_KEY_API_TOKEN` (optional): Cloudflare Realtime TURN credentials, server-side only. Without them the app uses STUN only, which works on open networks but not behind strict NATs.
+2. Environment variable `VITE_SIGNALING_HOST`: the Worker host from step 1 (no `https://`). Required: the production build fails without it.
 3. Build command `npm run build`, output directory `dist`.
 
-## 3. Optional CI deploy
+## Optional: TURN for strict networks
+Without TURN the app uses STUN only, which works on open networks but not behind strict NATs. The **Worker** (not the frontend) mints short-lived TURN credentials when a room pairs, so the key lives there:
+1. Create a Cloudflare Realtime TURN key in the Cloudflare dashboard.
+2. `npx wrangler secret put TURN_KEY_ID` and `npx wrangler secret put TURN_KEY_API_TOKEN`, then `npx wrangler deploy`.
+3. `TURN_DISABLED=1` (a Worker var) is a kill switch that skips minting.
+
+For local `wrangler dev`, put them in `.dev.vars`. Never give them a `VITE_` prefix: that would bundle them into the client.
+
+## Verify
+Open the live site on two devices (or two browsers), pair with the QR or room code, send a note both ways and check both show **Connected**.
+
+## CI deploy (optional)
 `.github/workflows/ci.yml` runs the tests. To deploy the Worker from CI, add a step running `npx wrangler deploy` with a `CLOUDFLARE_API_TOKEN` secret limited to Workers Scripts: Edit.
 
-## 4. Operating it
+## Operating it
 - Watch your provider quotas; free tiers have daily limits and clients show "can't connect" when the Worker is over quota.
 - Keep dependencies updated (`npm audit --omit=dev`).
 - Roll back the Worker with `npx wrangler rollback`; roll back the frontend from your host's dashboard.

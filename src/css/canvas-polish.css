@@ -2,15 +2,192 @@
    Keeps the blank-canvas character while improving hierarchy, touch use,
    focus visibility, and the sense of an open workspace. */
 .canvas-surface {
+  /* Dotted grid anchored to the world: ui.js applyCamera() drives these from
+     the camera (spacing scales with zoom, doubles and fades below 50%). */
+  --grid-step: 26px;
+  --grid-x: 13px;
+  --grid-y: 13px;
+  --grid-dot: 0.7px;
+  --grid-alpha: 0.08;
   background-color: var(--bg-surface);
   background-image:
-    radial-gradient(rgba(113, 113, 122, 0.08) 0.7px, transparent 0.7px);
-  background-size: 26px 26px;
-  background-position: 13px 13px;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+    radial-gradient(rgba(113, 113, 122, var(--grid-alpha)) var(--grid-dot), transparent var(--grid-dot));
+  background-size: var(--grid-step) var(--grid-step);
+  background-position: var(--grid-x) var(--grid-y);
+  overscroll-behavior: none;
   height: calc(100dvh - 64px);
   min-height: calc(100dvh - 64px) !important;
+}
+
+/* The world layer: screen = world * z + t, so the origin must be 0 0. */
+.canvas-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+/* Only while a pan/zoom/drag is running: promote the layer (crisp text at
+   rest), and stop embeds from swallowing a gesture that passes over them. */
+.canvas-world.is-moving {
+  will-change: transform;
+}
+
+.canvas-world.gesture-active iframe {
+  pointer-events: none;
+}
+
+#canvas,
+#canvas:focus,
+#canvas:focus-visible {
+  outline: none; /* the whole viewport; arrow-key pan needs it focusable, no ring on click */
+}
+
+/* ═══ Navigation cluster (bottom-left): − zoom% + | Fit ═════════ */
+.canvas-nav {
+  position: fixed;
+  left: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-glass);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.canvas-nav-btn {
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.canvas-nav-pct {
+  min-width: 54px;
+  font-size: 0.78rem;
+}
+
+.canvas-nav-btn:hover {
+  color: var(--text-primary);
+  background: var(--accent-light);
+}
+
+.canvas-nav-btn:focus-visible {
+  outline: 3px solid rgba(54, 84, 255, 0.24);
+  outline-offset: 1px;
+}
+
+.canvas-nav-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+/* ═══ Off-screen peer edge chips ═════════════════════════════════ */
+.edge-chip-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.edge-chip {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 11px 0 9px;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: #FFFFFF;
+  font: 600 0.75rem var(--font-mono, monospace);
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(54, 84, 255, 0.28);
+  opacity: 0.92;
+  animation: edgeChipIn 0.25s var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.edge-chip[hidden] {
+  display: none;
+}
+
+.edge-chip:hover {
+  opacity: 1;
+  background: var(--accent-hover);
+}
+
+.edge-chip:focus-visible {
+  outline: 3px solid rgba(54, 84, 255, 0.35);
+  outline-offset: 2px;
+}
+
+.edge-chip-arrow {
+  flex: none;
+  /* Exact bearing to the item (set from JS as --chip-angle), eased between frames. */
+  transform: rotate(var(--chip-angle, 0rad));
+  transition: transform 0.18s var(--ease-out);
+}
+
+.edge-chip-label {
+  font: 600 0.6875rem/1 var(--font-sans, system-ui, sans-serif);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.edge-chip-label:empty {
+  display: none;
+}
+
+/* One-shot pulse when a new peer item lands off-screen. */
+.edge-chip.is-pulsing {
+  animation: edgeChipPulse 0.9s var(--ease-out);
+}
+
+@keyframes edgeChipIn {
+  from { opacity: 0; scale: 0.8; }
+  to { opacity: 0.92; scale: 1; }
+}
+
+@keyframes edgeChipPulse {
+  0% { scale: 0.85; box-shadow: 0 0 0 0 rgba(54, 84, 255, 0.55), 0 4px 14px rgba(54, 84, 255, 0.28); }
+  35% { scale: 1.08; }
+  100% { scale: 1; box-shadow: 0 0 0 12px rgba(54, 84, 255, 0), 0 4px 14px rgba(54, 84, 255, 0.28); }
+}
+
+/* Space+drag pans anywhere, over cards too. */
+.canvas-surface.is-space-grab,
+.canvas-surface.is-space-grab * {
+  cursor: grab !important;
+}
+
+.canvas-surface.is-space-grabbing,
+.canvas-surface.is-space-grabbing * {
+  cursor: grabbing !important;
 }
 
 .canvas-surface::after {
@@ -126,11 +303,11 @@
 
 @media (max-width: 600px) {
   .canvas-surface {
+    --grid-step: 22px;
+    --grid-x: 11px;
+    --grid-y: 11px;
     height: calc(100dvh - 58px);
     min-height: calc(100dvh - 58px) !important;
-    background-size: 22px 22px;
-    background-position: 11px 11px;
-    padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
   }
 
   .canvas-surface::after {
@@ -174,8 +351,17 @@
     right: 16px;
   }
 
-  .canvas-surface .canvas-block {
-    max-width: calc(100vw - 24px);
+  /* Pinch covers ±, so the cluster is just `% · Fit`. */
+  .canvas-nav {
+    left: 16px;
+  }
+
+  .canvas-nav .canvas-nav-step {
+    display: none;
+  }
+
+  .canvas-nav-btn {
+    height: 36px;
   }
 }
 
@@ -184,6 +370,8 @@
   .fab-btn,
   .fab-options,
   .fab-option,
+  .edge-chip,
+  .edge-chip-arrow,
   .canvas-block {
     animation: none !important;
     transition: none !important;

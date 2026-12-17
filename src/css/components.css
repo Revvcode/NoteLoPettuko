@@ -123,8 +123,8 @@
 /* ─── Canvas Blocks (Freeform Positioned) ────────────────────────────────── */
 .canvas-block {
   position: absolute;
+  /* World px: the same width on every device, so both peers see one layout. */
   width: 320px;
-  max-width: calc(100vw - 32px);
   background: var(--block-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1067,6 +1067,7 @@
 /* ─── Sketch Block ───────────────────────────────────────────────────────── */
 .canvas-block.drawing-block {
   width: 440px;
+  /* A local compose card (never synced), so it may fit the phone screen. */
   max-width: calc(100vw - 24px);
   gap: 10px;
 }
